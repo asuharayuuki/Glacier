@@ -1,0 +1,269 @@
+package app.glacier.ui
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.outlined.ColorLens
+import androidx.compose.material.icons.outlined.GppBad
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.glacier.data.FreezeMode
+
+private enum class SettingsDialog { Mode, IconPack, UnfreezeAll }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val root by vm.root.collectAsStateWithLifecycle()
+    val packs by vm.iconPacks.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
+    }
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("設定") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                    }
+                },
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        LazyColumn(contentPadding = padding) {
+            item {
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                SectionHeader("状態")
+                ListItem(
+                    leadingContent = {
+                        Icon(if (root == false) Icons.Outlined.GppBad else Icons.Outlined.VerifiedUser, null)
+                    },
+                    headlineContent = { Text("Root 権限") },
+                    supportingContent = {
+                        Text(
+                            when (root) {
+                                true -> "利用できます"
+                                false -> "利用できません（Magisk / KernelSU などで許可してください）"
+                                null -> "確認中…"
+                            },
+                        )
+                    },
+                    trailingContent = { TextButton(onClick = { vm.checkRoot() }) { Text("再確認") } },
+                )
+
+                SectionHeader("凍結")
+                ListItem(
+                    modifier = Modifier.clickable { dialog = SettingsDialog.Mode },
+                    leadingContent = { Icon(Icons.Filled.AcUnit, null) },
+                    headlineContent = { Text("凍結方式") },
+                    supportingContent = { Text(modeLabel(settings.freezeMode)) },
+                )
+                ListItem(
+                    modifier = Modifier.clickable(enabled = !busy) { dialog = SettingsDialog.UnfreezeAll },
+                    leadingContent = { Icon(Icons.Outlined.LockOpen, null) },
+                    headlineContent = { Text("すべて解凍") },
+                    supportingContent = { Text("凍結リストのアプリと、このアプリで凍結したアプリをすべて解凍します") },
+                )
+
+                SectionHeader("外観")
+                ListItem(
+                    modifier = Modifier.clickable {
+                        vm.loadIconPacks()
+                        dialog = SettingsDialog.IconPack
+                    },
+                    leadingContent = { Icon(Icons.Outlined.Style, null) },
+                    headlineContent = { Text("アイコンパック") },
+                    supportingContent = {
+                        Text(
+                            settings.iconPack?.let { p -> packs.firstOrNull { it.packageName == p }?.label ?: p }
+                                ?: "システムのアイコン",
+                        )
+                    },
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    SwitchItem(
+                        icon = Icons.Outlined.ColorLens,
+                        title = "ダイナミックカラー",
+                        summary = "壁紙の色をテーマに使用します",
+                        checked = settings.dynamicColor,
+                        onChange = vm::setDynamicColor,
+                    )
+                }
+
+                SectionHeader("動作")
+                SwitchItem(
+                    icon = Icons.Outlined.PowerSettingsNew,
+                    title = "バックグラウンドでプロセスを終了",
+                    summary = "通知が表示されていないときは、画面を閉じるとプロセスを完全に終了します",
+                    checked = settings.exitInBackground,
+                    onChange = vm::setExitInBackground,
+                )
+
+                SectionHeader("情報")
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.Info, null) },
+                    headlineContent = { Text("Glacier") },
+                    supportingContent = { Text("バージョン $version") },
+                )
+            }
+        }
+    }
+
+    when (dialog) {
+        SettingsDialog.Mode -> ChoiceDialog(
+            title = "凍結方式",
+            options = FreezeMode.entries.map { it to modeLabel(it) },
+            selected = settings.freezeMode,
+            onSelect = { vm.setFreezeMode(it); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingsDialog.IconPack -> ChoiceDialog(
+            title = "アイコンパック",
+            options = listOf<Pair<String?, String>>(null to "システムのアイコン") +
+                packs.map { it.packageName to it.label },
+            selected = settings.iconPack,
+            onSelect = { vm.setIconPack(it); dialog = null },
+            onDismiss = { dialog = null },
+            footer = if (packs.isEmpty()) "対応するアイコンパック（ADW / Nova 形式）がインストールされていません" else null,
+        )
+        SettingsDialog.UnfreezeAll -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            icon = { Icon(Icons.Outlined.LockOpen, null) },
+            title = { Text("すべて解凍") },
+            text = { Text("凍結リストのアプリと、このアプリで凍結したアプリをすべて解凍しますか？") },
+            confirmButton = {
+                TextButton(onClick = { vm.unfreezeAll(); dialog = null }) { Text("解凍") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("キャンセル") } },
+        )
+        null -> Unit
+    }
+}
+
+private fun modeLabel(mode: FreezeMode) = when (mode) {
+    FreezeMode.DISABLE -> "無効化（pm disable-user）: ランチャーから消え、完全に停止します"
+    FreezeMode.SUSPEND -> "一時停止（pm suspend）: アイコンは残り、起動できなくなります"
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Column {
+        HorizontalDivider(Modifier.padding(top = 8.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun SwitchItem(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    ListItem(
+        modifier = Modifier.clickable { onChange(!checked) },
+        leadingContent = { Icon(icon, null) },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(summary) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+    )
+}
+
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit,
+    footer: String? = null,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LazyColumn {
+                items(options) { (value, label) ->
+                    ListItem(
+                        modifier = Modifier.selectable(
+                            selected = value == selected,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(value) },
+                        ),
+                        leadingContent = { RadioButton(selected = value == selected, onClick = null) },
+                        headlineContent = { Text(label) },
+                    )
+                }
+                if (footer != null) {
+                    item {
+                        Text(
+                            footer,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
+}

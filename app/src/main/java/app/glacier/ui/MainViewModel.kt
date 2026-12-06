@@ -1,0 +1,202 @@
+package app.glacier.ui
+
+import android.app.Application
+import android.widget.Toast
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.glacier.GlacierApp
+import app.glacier.data.AppEntry
+import app.glacier.data.AppSort
+import app.glacier.data.FreezeMode
+import app.glacier.data.FreezeTab
+import app.glacier.data.Settings
+import app.glacier.freeze.OpResult
+import app.glacier.iconpack.IconLoader
+import app.glacier.iconpack.IconPackInfo
+import app.glacier.iconpack.IconPackManager
+import app.glacier.notify.FreezeNotifier
+import app.glacier.root.RootShell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as GlacierApp
+    private val store = app.store
+    private val freezer = app.freezer
+
+    val tabs: StateFlow<List<FreezeTab>> = store.tabs
+    val selectedTab: StateFlow<String> = store.selectedTab
+    val settings: StateFlow<Settings> = store.settings
+
+    private val _apps = MutableStateFlow<Map<String, AppEntry>>(emptyMap())
+    val apps: StateFlow<Map<String, AppEntry>> = _apps.asStateFlow()
+
+    private val _loading = MutableStateFlow(true)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /** null = not checked yet. */
+    private val _root = MutableStateFlow<Boolean?>(null)
+    val root: StateFlow<Boolean?> = _root.asStateFlow()
+
+    private val _iconPacks = MutableStateFlow<List<IconPackInfo>>(emptyList())
+    val iconPacks: StateFlow<List<IconPackInfo>> = _iconPacks.asStateFlow()
+
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages = _messages.receiveAsFlow()
+
+    /** Emitted when the app should close itself (after "freeze all" on the home screen). */
+    private val _exit = Channel<Unit>(Channel.CONFLATED)
+    val exitRequests = _exit.receiveAsFlow()
+
+    init {
+        checkRoot()
+        // Freezes done outside this screen (e.g. from the notification) update the list too.
+        viewModelScope.launch {
+            freezer.changes.collect { refreshPackages(it) }
+        }
+    }
+
+    fun checkRoot() = viewModelScope.launch {
+        _root.value = withContext(Dispatchers.IO) { RootShell.isRootAvailable() }
+    }
+
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
+    /** Pull-to-refresh: reloads every app's state (and re-checks root). */
+    fun pullRefresh() = viewModelScope.launch {
+        _refreshing.value = true
+        try {
+            refresh().join()
+            if (_root.value != true) checkRoot().join()
+        } finally {
+            _refreshing.value = false
+        }
+    }
+
+    fun refresh() = viewModelScope.launch {
+        _apps.value = withContext(Dispatchers.IO) { app.apps.loadAll() }
+        _loading.value = false
+        // Opening the app also shows the status notification when listed apps are still unfrozen
+        // (and removes it when everything is frozen).
+        withContext(Dispatchers.IO) { FreezeNotifier.update(app, createIfMissing = true) }
+    }
+
+    private fun refreshPackages(packages: Collection<String>) = viewModelScope.launch {
+        val updated = withContext(Dispatchers.IO) { packages.associateWith { app.apps.load(it) } }
+        _apps.value = _apps.value.toMutableMap().apply {
+            updated.forEach { (pkg, entry) -> if (entry == null) remove(pkg) else put(pkg, entry) }
+        }
+    }
+
+    // ---- freeze operations ----
+
+    fun launch(pkg: String) = runOp(listOf(pkg), showSuccess = false) { freezer.launch(pkg) }
+
+    fun toggleFreeze(pkg: String) {
+        val frozen = _apps.value[pkg]?.frozen ?: return
+        runOp(listOf(pkg), verb = if (frozen) "解凍" else "凍結") {
+            if (frozen) freezer.unfreeze(listOf(pkg)) else freezer.freeze(listOf(pkg))
+        }
+    }
+
+    /** Freezes every listed app, then closes the app (unless root failed, so the error stays visible). */
+    fun freezeAllAndExit() = viewModelScope.launch {
+        _busy.value = true
+        app.beginWork()
+        val result = try {
+            freezer.freezeAllListed()
+        } finally {
+            _busy.value = false
+            app.endWork()
+        }
+        refreshPackages(store.allListedPackages())
+        when (result) {
+            is OpResult.Failure -> {
+                _messages.send(result.message)
+                checkRoot()
+            }
+            else -> {
+                val text = if (result is OpResult.Success) "${result.count} 件のアプリを凍結しました" else "凍結するアプリがありません"
+                Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+                _exit.send(Unit)
+            }
+        }
+    }
+
+    fun unfreezeAll() = runOp(store.allListedPackages() + store.frozenByApp, verb = "解凍") { freezer.unfreezeAll() }
+
+    private fun runOp(
+        affected: Collection<String>,
+        verb: String = "",
+        showSuccess: Boolean = true,
+        block: suspend () -> OpResult,
+    ) = viewModelScope.launch {
+        _busy.value = true
+        // Keeps the process from ending itself if the user leaves the screen mid-operation.
+        app.beginWork()
+        val result = try {
+            block()
+        } finally {
+            _busy.value = false
+            app.endWork()
+        }
+        refreshPackages(affected)
+        when (result) {
+            is OpResult.Success -> if (showSuccess) {
+                val label = result.packages.singleOrNull()?.let { _apps.value[it]?.label }
+                _messages.send(if (label != null) "$label を${verb}しました" else "${result.count} 件のアプリを${verb}しました")
+            }
+            OpResult.NothingToDo -> if (verb.isNotEmpty()) _messages.send("${verb}するアプリがありません")
+            is OpResult.Failure -> {
+                _messages.send(result.message)
+                checkRoot()
+            }
+        }
+    }
+
+    // ---- tabs ----
+
+    fun selectTab(id: String) = store.selectTab(id)
+    fun addTab(name: String) = store.addTab(name.ifBlank { "新しいタブ" })
+    fun renameTab(id: String, name: String) { if (name.isNotBlank()) store.renameTab(id, name) }
+    fun deleteTab(id: String) = store.deleteTab(id)
+    fun reorder(tabId: String, packages: List<String>) = store.setTabPackages(tabId, packages)
+    fun removeFromTab(tabId: String, pkg: String) = store.removeFromTab(tabId, pkg)
+    fun moveToTab(fromId: String, toId: String, pkg: String) = store.moveToTab(fromId, toId, pkg)
+
+    /** Applies the selection made on the add-apps screen to [tabId], keeping the existing order. */
+    fun applySelection(tabId: String, selected: Set<String>) {
+        val current = tabs.value.firstOrNull { it.id == tabId }?.packages ?: return
+        val kept = current.filter { it in selected }
+        val added = selected.filterNot { it in current }
+            .sortedBy { _apps.value[it]?.label?.lowercase() ?: it }
+        store.assignToTab(tabId, kept + added)
+    }
+
+    // ---- settings ----
+
+    fun setFreezeMode(mode: FreezeMode) = store.updateSettings { it.copy(freezeMode = mode) }
+    fun setDynamicColor(on: Boolean) = store.updateSettings { it.copy(dynamicColor = on) }
+    fun setExitInBackground(on: Boolean) = store.updateSettings { it.copy(exitInBackground = on) }
+    fun setAddSort(sort: AppSort) = store.updateSettings { it.copy(addSort = sort) }
+
+    fun setIconPack(pkg: String?) {
+        IconLoader.clear()
+        store.updateSettings { it.copy(iconPack = pkg) }
+    }
+
+    fun loadIconPacks() = viewModelScope.launch {
+        _iconPacks.value = withContext(Dispatchers.IO) { IconPackManager.installedPacks(app) }
+    }
+}

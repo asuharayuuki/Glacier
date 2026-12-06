@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Glacier</string>
+    <string name="channel_status">起動中のアプリ</string>
+    <string name="channel_status_desc">凍結リストのうち、凍結されていないアプリを表示します</string>
+    <string name="notif_title">未凍結のアプリ: %1$d 件</string>
+    <string name="notif_more">ほか %1$d 件</string>
+    <string name="notif_freeze_all">すべて凍結</string>
+    <string name="notif_close">閉じる</string>
+    <string name="toast_frozen">%1$s を凍結しました</string>
+    <string name="toast_frozen_count">%1$d 件のアプリを凍結しました</string>
+    <string name="toast_nothing">凍結するアプリがありません</string>
+    <string name="toast_root_failed">Root 権限で実行できませんでした</string>
+</resources>

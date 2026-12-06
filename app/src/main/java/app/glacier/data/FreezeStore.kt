@@ -1,0 +1,197 @@
+package app.glacier.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+data class FreezeTab(
+    val id: String,
+    val name: String,
+    val packages: List<String>,
+)
+
+enum class FreezeMode { DISABLE, SUSPEND }
+
+/** Sort order of the add-apps screen. */
+enum class AppSort { NAME, INSTALL_TIME }
+
+data class Settings(
+    val freezeMode: FreezeMode = FreezeMode.DISABLE,
+    val iconPack: String? = null,
+    val dynamicColor: Boolean = true,
+    val exitInBackground: Boolean = true,
+    val addSort: AppSort = AppSort.NAME,
+)
+
+/** Persists the freeze tabs and settings in SharedPreferences and exposes them as flows. */
+class FreezeStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("glacier", Context.MODE_PRIVATE)
+
+    private val _tabs = MutableStateFlow(readTabs().also { if (!prefs.contains(KEY_TABS)) writeTabs(it) })
+    val tabs: StateFlow<List<FreezeTab>> = _tabs.asStateFlow()
+
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<Settings> = _settings.asStateFlow()
+
+    private val _selectedTab = MutableStateFlow(prefs.getString(KEY_SELECTED, null) ?: _tabs.value.first().id)
+    val selectedTab: StateFlow<String> = _selectedTab.asStateFlow()
+
+    /** All packages across every tab, in tab order, without duplicates. */
+    fun allListedPackages(): List<String> = _tabs.value.flatMap { it.packages }.distinct()
+
+    // ---- tabs ----
+
+    fun selectTab(id: String) {
+        _selectedTab.value = id
+        prefs.edit { putString(KEY_SELECTED, id) }
+    }
+
+    fun addTab(name: String): FreezeTab {
+        val tab = FreezeTab(UUID.randomUUID().toString(), name, emptyList())
+        updateTabs { it + tab }
+        selectTab(tab.id)
+        return tab
+    }
+
+    fun renameTab(id: String, name: String) = updateTabs { list ->
+        list.map { if (it.id == id) it.copy(name = name) else it }
+    }
+
+    fun deleteTab(id: String) {
+        updateTabs { list ->
+            val remaining = list.filterNot { it.id == id }
+            remaining.ifEmpty { listOf(defaultTab()) }
+        }
+        if (_tabs.value.none { it.id == _selectedTab.value }) selectTab(_tabs.value.first().id)
+    }
+
+    fun setTabPackages(id: String, packages: List<String>) = updateTabs { list ->
+        list.map { if (it.id == id) it.copy(packages = packages.distinct()) else it }
+    }
+
+    /**
+     * Sets the packages of tab [id]. An app belongs to one tab only, so the packages
+     * are removed from every other tab.
+     */
+    fun assignToTab(id: String, packages: List<String>) = updateTabs { list ->
+        val set = packages.toSet()
+        list.map {
+            if (it.id == id) it.copy(packages = packages.distinct())
+            else it.copy(packages = it.packages.filterNot { p -> p in set })
+        }
+    }
+
+    fun removeFromTab(id: String, pkg: String) = updateTabs { list ->
+        list.map { if (it.id == id) it.copy(packages = it.packages - pkg) else it }
+    }
+
+    fun moveToTab(fromId: String, toId: String, pkg: String) = updateTabs { list ->
+        list.map {
+            when (it.id) {
+                fromId -> it.copy(packages = it.packages - pkg)
+                toId -> if (pkg in it.packages) it else it.copy(packages = it.packages + pkg)
+                else -> it
+            }
+        }
+    }
+
+    private fun updateTabs(transform: (List<FreezeTab>) -> List<FreezeTab>) {
+        _tabs.update(transform)
+        writeTabs(_tabs.value)
+    }
+
+    // ---- settings ----
+
+    fun updateSettings(transform: (Settings) -> Settings) {
+        _settings.update(transform)
+        val s = _settings.value
+        prefs.edit {
+            putString(KEY_MODE, s.freezeMode.name)
+            putString(KEY_ICON_PACK, s.iconPack)
+            putBoolean(KEY_DYNAMIC, s.dynamicColor)
+            putBoolean(KEY_EXIT_BG, s.exitInBackground)
+            putString(KEY_ADD_SORT, s.addSort.name)
+        }
+    }
+
+    // ---- bookkeeping for the notification / unfreeze-all ----
+
+    /** Packages this app has frozen (kept even if removed from every tab, so "unfreeze all" can restore them). */
+    val frozenByApp: Set<String>
+        get() = prefs.getStringSet(KEY_FROZEN_BY_APP, emptySet())!!.toSet()
+
+    /** Updated atomically: the UI and notification actions can freeze at the same time. */
+    @Synchronized
+    fun updateFrozenByApp(add: Collection<String> = emptyList(), remove: Collection<String> = emptyList()) {
+        prefs.edit { putStringSet(KEY_FROZEN_BY_APP, frozenByApp + add - remove.toSet()) }
+    }
+
+    // ---- serialization ----
+
+    private fun readTabs(): List<FreezeTab> {
+        val raw = prefs.getString(KEY_TABS, null) ?: return listOf(defaultTab())
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val pk = o.getJSONArray("packages")
+                FreezeTab(
+                    id = o.getString("id"),
+                    name = o.getString("name"),
+                    packages = (0 until pk.length()).map { pk.getString(it) },
+                )
+            }
+        }.getOrNull()?.ifEmpty { null }?.let(::dedupe) ?: listOf(defaultTab())
+    }
+
+    /** Keeps each package only in the first tab that lists it. */
+    private fun dedupe(tabs: List<FreezeTab>): List<FreezeTab> {
+        val seen = HashSet<String>()
+        return tabs.map { t -> t.copy(packages = t.packages.filter { seen.add(it) }) }
+    }
+
+    private fun writeTabs(tabs: List<FreezeTab>) {
+        val arr = JSONArray()
+        tabs.forEach { t ->
+            arr.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("name", t.name)
+                    .put("packages", JSONArray(t.packages)),
+            )
+        }
+        prefs.edit { putString(KEY_TABS, arr.toString()) }
+    }
+
+    private fun readSettings() = Settings(
+        freezeMode = runCatching { FreezeMode.valueOf(prefs.getString(KEY_MODE, null)!!) }
+            .getOrDefault(FreezeMode.DISABLE),
+        iconPack = prefs.getString(KEY_ICON_PACK, null),
+        dynamicColor = prefs.getBoolean(KEY_DYNAMIC, true),
+        exitInBackground = prefs.getBoolean(KEY_EXIT_BG, true),
+        addSort = runCatching { AppSort.valueOf(prefs.getString(KEY_ADD_SORT, null)!!) }
+            .getOrDefault(AppSort.NAME),
+    )
+
+    private fun defaultTab() = FreezeTab(UUID.randomUUID().toString(), "デフォルト", emptyList())
+
+    private companion object {
+        const val KEY_TABS = "tabs"
+        const val KEY_SELECTED = "selected_tab"
+        const val KEY_MODE = "freeze_mode"
+        const val KEY_ICON_PACK = "icon_pack"
+        const val KEY_DYNAMIC = "dynamic_color"
+        const val KEY_EXIT_BG = "exit_in_background"
+        const val KEY_ADD_SORT = "add_sort"
+        const val KEY_FROZEN_BY_APP = "frozen_by_app"
+    }
+}
