@@ -17,6 +17,7 @@ import app.glacier.iconpack.IconPackManager
 import app.glacier.notify.FreezeNotifier
 import app.glacier.root.RootShell
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    /** True once the full app list (cached or freshly loaded) is available, for the add-apps screen. */
+    private val _catalogReady = MutableStateFlow(false)
+    val catalogReady: StateFlow<Boolean> = _catalogReady.asStateFlow()
+
+    private var cacheApplied = false
+    private var fullLoad: Job? = null
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -84,12 +92,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Shows something immediately and refines it in steps:
+     * 1. the snapshot saved last time (instant, no PackageManager work),
+     * 2. the current state of the apps in the freeze lists (a few calls),
+     * 3. the full list of installed apps in the background (slow: labels of every app).
+     */
     fun refresh() = viewModelScope.launch {
-        _apps.value = withContext(Dispatchers.IO) { app.apps.loadAll() }
+        if (!cacheApplied) {
+            cacheApplied = true
+            val cached = withContext(Dispatchers.IO) { app.apps.loadCached() }
+            if (cached.isNotEmpty() && _apps.value.isEmpty()) {
+                _apps.value = cached
+                _catalogReady.value = true
+                _loading.value = false
+            }
+        }
+
+        val listed = store.allListedPackages()
+        val current = withContext(Dispatchers.IO) { listed.associateWith { app.apps.load(it) } }
+        _apps.value = _apps.value.toMutableMap().apply {
+            current.forEach { (pkg, entry) -> if (entry == null) remove(pkg) else put(pkg, entry) }
+        }
         _loading.value = false
         // Opening the app also shows the status notification when listed apps are still unfrozen
         // (and removes it when everything is frozen).
         withContext(Dispatchers.IO) { FreezeNotifier.update(app, createIfMissing = true) }
+
+        // A full load already running will deliver the same result.
+        val running = fullLoad
+        if (running != null && running.isActive) {
+            running.join()
+            return@launch
+        }
+        fullLoad = launch {
+            val all = withContext(Dispatchers.IO) { app.apps.loadAll() }
+            _apps.value = all
+            _catalogReady.value = true
+            withContext(Dispatchers.IO) { app.apps.saveCache(all) }
+        }
+        fullLoad?.join()
     }
 
     private fun refreshPackages(packages: Collection<String>) = viewModelScope.launch {
@@ -191,8 +233,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setExitInBackground(on: Boolean) = store.updateSettings { it.copy(exitInBackground = on) }
     fun setAddSort(sort: AppSort) = store.updateSettings { it.copy(addSort = sort) }
 
-    fun setIconPack(pkg: String?) {
-        IconLoader.clear()
+    fun setIconPack(pkg: String?) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { IconLoader.clear(app) }
         store.updateSettings { it.copy(iconPack = pkg) }
     }
 

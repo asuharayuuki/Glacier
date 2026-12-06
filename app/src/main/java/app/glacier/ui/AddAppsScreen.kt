@@ -76,7 +76,7 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
     val tabs by vm.tabs.collectAsStateWithLifecycle()
     val selectedId by vm.selectedTab.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val loading by vm.loading.collectAsStateWithLifecycle()
+    val catalogReady by vm.catalogReady.collectAsStateWithLifecycle()
     val tab = tabs.firstOrNull { it.id == targetTabId } ?: tabs.firstOrNull { it.id == selectedId } ?: tabs.first()
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -201,7 +201,7 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
             }
 
             when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                !catalogReady -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
                 shown.isEmpty() -> Column(

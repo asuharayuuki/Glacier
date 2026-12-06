@@ -7,6 +7,10 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 data class AppEntry(
@@ -84,6 +88,54 @@ class AppRepository(private val context: Context) {
         }.getOrDefault(emptyList())
         val ai = list.firstOrNull()?.activityInfo ?: return null
         return ComponentName(ai.packageName, ai.name)
+    }
+
+    // ---- on-disk snapshot, so the list can be shown instantly on a cold start ----
+
+    private val cacheFile = AtomicFile(File(context.filesDir, "apps_cache.json"))
+
+    /** The app list saved by the last full load (labels are slow to load, so they are cached too). */
+    fun loadCached(): Map<String, AppEntry> = runCatching {
+        val arr = JSONArray(String(cacheFile.readFully(), Charsets.UTF_8))
+        val map = LinkedHashMap<String, AppEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val e = AppEntry(
+                packageName = o.getString("p"),
+                label = o.getString("l"),
+                isSystem = o.getBoolean("s"),
+                frozen = o.getBoolean("f"),
+                installTime = o.getLong("t"),
+                risk = o.optString("r").ifEmpty { null },
+            )
+            map[e.packageName] = e
+            labelCache.putIfAbsent(e.packageName, o.getLong("k") to e.label)
+        }
+        map
+    }.getOrDefault(emptyMap())
+
+    fun saveCache(apps: Map<String, AppEntry>) {
+        val arr = JSONArray()
+        apps.values.forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("p", e.packageName)
+                    .put("l", e.label)
+                    .put("s", e.isSystem)
+                    .put("f", e.frozen)
+                    .put("t", e.installTime)
+                    .put("r", e.risk ?: "")
+                    .put("k", labelCache[e.packageName]?.first ?: 0L),
+            )
+        }
+        var out: java.io.FileOutputStream? = null
+        try {
+            out = cacheFile.startWrite()
+            out.write(arr.toString().toByteArray(Charsets.UTF_8))
+            cacheFile.finishWrite(out)
+        } catch (e: Exception) {
+            out?.let { cacheFile.failWrite(it) }
+        }
     }
 
     private fun toEntry(pkgInfo: PackageInfo): AppEntry {
