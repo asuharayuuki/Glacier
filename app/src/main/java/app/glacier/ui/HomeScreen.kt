@@ -17,8 +17,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -150,48 +164,94 @@ fun HomeScreen(
         if (tabs.size == 1) onAddApps(tabs.first().id) else dialog = HomeDialog.ChooseTab
     }
 
+    // ---- chip bar: one chip per section; tapping scrolls the grid to it ----
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val currentSections by rememberUpdatedState(sections)
+    // The section at the top of the grid.
+    val scrolledSection by remember(gridState) {
+        derivedStateOf { currentSections.sectionAt(gridState.firstVisibleItemIndex) }
+    }
+    // A tapped chip stays selected even if the grid cannot scroll its section to the top
+    // (a short last tab), until the user scrolls by hand.
+    var tappedSection by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(gridState) {
+        gridState.interactionSource.interactions.collect { if (it is DragInteraction.Start) tappedSection = null }
+    }
+    val selectedSection = tappedSection?.takeIf { key -> sections.any { it.key == key } } ?: scrolledSection
+    val scrollToSection = { key: String ->
+        tappedSection = key
+        val index = sections.headerIndexOf(key)
+        if (index >= 0) scope.launch { gridState.animateScrollToItem(index) }
+    }
+    // The bar under the app bar takes the app bar's color, which changes once content scrolls under it.
+    val barColor by animateColorAsState(
+        if (scrollBehavior.state.overlappedFraction > 0.01f) MaterialTheme.colorScheme.surfaceContainer
+        else MaterialTheme.colorScheme.surface,
+        label = "barColor",
+    )
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("Glacier") },
-                scrollBehavior = scrollBehavior,
-                actions = {
-                    Box {
-                        IconButton(onClick = { topMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "メニュー")
+            Column(Modifier.background(barColor)) {
+                TopAppBar(
+                    title = { Text("Glacier") },
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                    actions = {
+                        Box {
+                            IconButton(onClick = { topMenu = true }) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "メニュー")
+                            }
+                            DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("アプリを追加") },
+                                    leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                    onClick = { topMenu = false; addApps() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("新しいショートカット") },
+                                    leadingIcon = { Icon(Icons.Outlined.Bolt, null) },
+                                    onClick = { topMenu = false; onNewShortcut() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("新しいタブ") },
+                                    leadingIcon = { Icon(Icons.Outlined.Tab, null) },
+                                    onClick = { topMenu = false; dialog = HomeDialog.AddTab },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("タブを編集") },
+                                    leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                                    onClick = { topMenu = false; manageTabs = true },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("設定") },
+                                    leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                                    onClick = { topMenu = false; onSettings() },
+                                )
+                            }
                         }
-                        DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("アプリを追加") },
-                                leadingIcon = { Icon(Icons.Filled.Add, null) },
-                                onClick = { topMenu = false; addApps() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("新しいショートカット") },
-                                leadingIcon = { Icon(Icons.Outlined.Bolt, null) },
-                                onClick = { topMenu = false; onNewShortcut() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("新しいタブ") },
-                                leadingIcon = { Icon(Icons.Outlined.Tab, null) },
-                                onClick = { topMenu = false; dialog = HomeDialog.AddTab },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("タブを編集") },
-                                leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
-                                onClick = { topMenu = false; manageTabs = true },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("設定") },
-                                leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                onClick = { topMenu = false; onSettings() },
-                            )
-                        }
-                    }
-                },
-            )
+                    },
+                )
+                if (sections.size >= 2) {
+                    SectionChips(
+                        chips = sections.map { section ->
+                            section.key to if (section.key == SHORTCUTS_SECTION) {
+                                "ショートカット"
+                            } else {
+                                tabs.firstOrNull { it.id == section.key }?.name.orEmpty()
+                            }
+                        },
+                        selected = selectedSection,
+                        onSelect = scrollToSection,
+                    )
+                }
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -227,6 +287,7 @@ fun HomeScreen(
                     onItemLongPress = { menuKey = it },
                     columns = settings.gridColumns,
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 96.dp),
+                    gridState = gridState,
                     modifier = Modifier.fillMaxSize(),
                     header = { section, index ->
                         val title = if (section.key == SHORTCUTS_SECTION) {
@@ -392,6 +453,41 @@ private fun SectionHeader(title: String, first: Boolean) {
         )
         Spacer(Modifier.width(12.dp))
         HorizontalDivider(Modifier.weight(1f))
+    }
+}
+
+/** Horizontally scrolling filter chips, one per section of the home grid. */
+@Composable
+private fun SectionChips(
+    chips: List<Pair<String, String>>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+) {
+    val rowState = rememberLazyListState()
+    val selectedIndex = chips.indexOfFirst { it.first == selected }
+    // Keep the selected chip in view as the grid scrolls through the sections.
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex < 0) return@LaunchedEffect
+        val layout = rowState.layoutInfo
+        val item = layout.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+        val fullyVisible = item != null &&
+            item.offset >= layout.viewportStartOffset &&
+            item.offset + item.size <= layout.viewportEndOffset
+        if (!fullyVisible) rowState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
+    }
+    LazyRow(
+        state = rowState,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    ) {
+        itemsIndexed(chips, key = { _, chip -> chip.first }) { _, (key, label) ->
+            FilterChip(
+                selected = key == selected,
+                onClick = { onSelect(key) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+        }
     }
 }
 

@@ -46,6 +46,31 @@ class GridSection(
     val onReorder: (List<String>) -> Unit,
 )
 
+/**
+ * Grid index of the header of section [key] (each section is a header, then its items,
+ * or one placeholder when empty), or -1.
+ */
+fun List<GridSection>.headerIndexOf(key: String): Int {
+    var index = 0
+    for (section in this) {
+        if (section.key == key) return index
+        index += 1 + section.items.size.coerceAtLeast(1)
+    }
+    return -1
+}
+
+/** Key of the section shown at grid index [index] (the last one whose header is at or above it). */
+fun List<GridSection>.sectionAt(index: Int): String? {
+    var start = 0
+    var found: String? = null
+    for (section in this) {
+        if (start > index) break
+        found = section.key
+        start += 1 + section.items.size.coerceAtLeast(1)
+    }
+    return found
+}
+
 /** Drag state of a [SectionedReorderableGrid]. Items move only within their own section. */
 private class GridDragState(val grid: LazyGridState) {
     /** Section of the dragged item. */
@@ -135,9 +160,9 @@ fun SectionedReorderableGrid(
     onDraggingChange: (Boolean) -> Unit = {},
     columns: Int = 4,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    gridState: LazyGridState = rememberLazyGridState(),
     itemContent: @Composable (key: String, dragging: Boolean) -> Unit,
 ) {
-    val gridState = rememberLazyGridState()
     val state = remember(gridState) { GridDragState(gridState) }
     val haptics = LocalHapticFeedback.current
     val currentSections by rememberUpdatedState(sections)
