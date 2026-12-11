@@ -307,6 +307,7 @@ fun HomeScreen(
                             label = vm.shortcutName(shortcut, labels),
                             iconSize = settings.iconSize.dp,
                             twoLineLabel = settings.twoLineLabels,
+                            rowSpacing = settings.rowSpacing.dp,
                             dragging = dragging,
                             frozenMark = false,
                         ) { size ->
@@ -330,6 +331,7 @@ fun HomeScreen(
                             iconSize = settings.iconSize.dp,
                             badgePosition = settings.badgePosition,
                             twoLineLabel = settings.twoLineLabels,
+                            rowSpacing = settings.rowSpacing.dp,
                             dragging = dragging,
                         )
                         AppMenu(
@@ -567,10 +569,11 @@ private fun AppGridItem(
     iconSize: Dp,
     badgePosition: BadgePosition,
     twoLineLabel: Boolean,
+    rowSpacing: Dp,
     dragging: Boolean,
 ) {
     val markOnLabel = entry.frozen && badgePosition == BadgePosition.LABEL
-    GridTile(entry.label, iconSize, twoLineLabel, dragging, frozenMark = markOnLabel) { size ->
+    GridTile(entry.label, iconSize, twoLineLabel, rowSpacing, dragging, frozenMark = markOnLabel) { size ->
         AppIcon(entry.packageName, iconPack, entry.frozen && !markOnLabel, size = size)
     }
 }
@@ -581,6 +584,7 @@ private fun GridTile(
     label: String,
     iconSize: Dp,
     twoLineLabel: Boolean,
+    rowSpacing: Dp,
     dragging: Boolean,
     frozenMark: Boolean,
     icon: @Composable (size: Dp) -> Unit,
@@ -598,7 +602,8 @@ private fun GridTile(
                     Modifier
                 },
             )
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            // Half of the row gap above and below each tile (a setting).
+            .padding(vertical = rowSpacing / 2, horizontal = 4.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
         // Never wider than the cell, so a large icon still fits with many columns.

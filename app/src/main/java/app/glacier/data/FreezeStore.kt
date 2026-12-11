@@ -40,6 +40,8 @@ data class Settings(
     val twoLineLabels: Boolean = false,
     /** Space above each section divider on the home grid, in dp. */
     val sectionSpacing: Int = DEFAULT_SECTION_SPACING,
+    /** Vertical gap between rows of apps on the home grid, in dp. */
+    val rowSpacing: Int = DEFAULT_ROW_SPACING,
 ) {
     companion object {
         const val DEFAULT_ICON_SIZE = 52
@@ -50,6 +52,9 @@ data class Settings(
         const val DEFAULT_SECTION_SPACING = 32
         val SECTION_SPACING_RANGE = 0..64
         const val SECTION_SPACING_STEP = 4
+        const val DEFAULT_ROW_SPACING = 20
+        val ROW_SPACING_RANGE = 0..48
+        const val ROW_SPACING_STEP = 4
     }
 }
 
@@ -193,6 +198,7 @@ class FreezeStore(context: Context) {
             putString(KEY_BADGE_POSITION, s.badgePosition.name)
             putBoolean(KEY_TWO_LINE_LABELS, s.twoLineLabels)
             putInt(KEY_SECTION_SPACING, s.sectionSpacing)
+            putInt(KEY_ROW_SPACING, s.rowSpacing)
         }
     }
 
@@ -253,6 +259,7 @@ class FreezeStore(context: Context) {
         .put(KEY_BADGE_POSITION, s.badgePosition.name)
         .put(KEY_TWO_LINE_LABELS, s.twoLineLabels)
         .put(KEY_SECTION_SPACING, s.sectionSpacing)
+        .put(KEY_ROW_SPACING, s.rowSpacing)
 
     /** Settings from a backup; anything missing or unknown keeps its default. */
     private fun settingsFrom(o: JSONObject): Settings {
@@ -269,6 +276,7 @@ class FreezeStore(context: Context) {
                 .getOrDefault(d.badgePosition),
             twoLineLabels = o.optBoolean(KEY_TWO_LINE_LABELS, d.twoLineLabels),
             sectionSpacing = o.optInt(KEY_SECTION_SPACING, d.sectionSpacing).coerceIn(Settings.SECTION_SPACING_RANGE),
+            rowSpacing = o.optInt(KEY_ROW_SPACING, d.rowSpacing).coerceIn(Settings.ROW_SPACING_RANGE),
         )
     }
 
@@ -325,6 +333,8 @@ class FreezeStore(context: Context) {
         twoLineLabels = prefs.getBoolean(KEY_TWO_LINE_LABELS, false),
         sectionSpacing = prefs.getInt(KEY_SECTION_SPACING, Settings.DEFAULT_SECTION_SPACING)
             .coerceIn(Settings.SECTION_SPACING_RANGE),
+        rowSpacing = prefs.getInt(KEY_ROW_SPACING, Settings.DEFAULT_ROW_SPACING)
+            .coerceIn(Settings.ROW_SPACING_RANGE),
     )
 
     private fun defaultTab() = FreezeTab(UUID.randomUUID().toString(), "デフォルト", emptyList())
@@ -345,6 +355,7 @@ class FreezeStore(context: Context) {
         const val KEY_BADGE_POSITION = "badge_position"
         const val KEY_TWO_LINE_LABELS = "two_line_labels"
         const val KEY_SECTION_SPACING = "section_spacing"
+        const val KEY_ROW_SPACING = "row_spacing"
         const val KEY_FROZEN_BY_APP = "frozen_by_app"
     }
 }
