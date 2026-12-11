@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +69,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+/** Keeps the checked apps when Glacier's process ends in the background. */
+private val SelectionSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,7 +85,8 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
 
     var query by rememberSaveable { mutableStateOf("") }
     var showSystem by rememberSaveable { mutableStateOf(false) }
-    var selection by remember(tab.id) { mutableStateOf(tab.packages.toSet()) }
+    // Saveable, so the selection is still there after returning from another app.
+    var selection by rememberSaveable(tab.id, stateSaver = SelectionSaver) { mutableStateOf(tab.packages.toSet()) }
 
     // Risky apps being newly added need confirmation before saving.
     var riskyToConfirm by remember { mutableStateOf<List<AppEntry>>(emptyList()) }

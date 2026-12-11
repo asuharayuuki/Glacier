@@ -2,6 +2,7 @@ package app.glacier.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Base64
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +64,8 @@ data class Backup(
     val settings: Settings,
     val tabs: List<FreezeTab>,
     val shortcuts: List<GlacierShortcut>,
+    /** PNGs of icons picked from files ([IconSpec.File]), by stored name. */
+    val icons: Map<String, ByteArray> = emptyMap(),
 )
 
 /** Persists the freeze tabs and settings in SharedPreferences and exposes them as flows. */
@@ -283,12 +286,18 @@ class FreezeStore(context: Context) {
     // ---- backup ----
 
     /** Tabs, shortcuts and settings as a JSON document. */
-    fun exportBackup(): String = JSONObject()
+    /** [iconData] gives the PNG of an icon picked from a file, so the backup carries it. */
+    fun exportBackup(iconData: (String) -> ByteArray?): String = JSONObject()
         .put("format", BACKUP_FORMAT)
         .put("version", BACKUP_VERSION)
         .put("settings", settingsToJson(_settings.value))
         .put("tabs", tabsToJson(_tabs.value))
         .put("shortcuts", ShortcutJson.toArray(_shortcuts.value))
+        .put("icons", JSONObject().apply {
+            _shortcuts.value.mapNotNull { (it.icon as? IconSpec.File)?.name }.distinct().forEach { name ->
+                iconData(name)?.let { put(name, Base64.encodeToString(it, Base64.NO_WRAP)) }
+            }
+        })
         .toString(2)
 
     /** Parses a backup made by [exportBackup]. Throws [IllegalArgumentException] if it is not one. */
@@ -305,6 +314,11 @@ class FreezeStore(context: Context) {
             settings = o.optJSONObject("settings")?.let(::settingsFrom) ?: Settings(),
             tabs = tabs,
             shortcuts = o.optJSONArray("shortcuts")?.let(ShortcutJson::fromArray) ?: emptyList(),
+            icons = o.optJSONObject("icons")?.let { icons ->
+                icons.keys().asSequence().mapNotNull { name ->
+                    runCatching { name to Base64.decode(icons.getString(name), Base64.DEFAULT) }.getOrNull()
+                }.toMap()
+            } ?: emptyMap(),
         )
     }
 

@@ -67,6 +67,8 @@ sealed interface IconSpec {
     data object Auto : IconSpec
     data class App(val packageName: String) : IconSpec
     data class Pack(val pack: String, val drawable: String) : IconSpec
+    /** An image picked from a file, stored by Glacier under [name] (see CustomIcons). */
+    data class File(val name: String) : IconSpec
 }
 
 /**
@@ -198,11 +200,13 @@ internal object ShortcutJson {
         IconSpec.Auto -> JSONObject().put("type", "auto")
         is IconSpec.App -> JSONObject().put("type", "app").put("package", i.packageName)
         is IconSpec.Pack -> JSONObject().put("type", "pack").put("pack", i.pack).put("drawable", i.drawable)
+        is IconSpec.File -> JSONObject().put("type", "file").put("name", i.name)
     }
 
     private fun iconFrom(o: JSONObject): IconSpec = when (o.optString("type")) {
         "app" -> IconSpec.App(o.getString("package"))
         "pack" -> IconSpec.Pack(o.getString("pack"), o.getString("drawable"))
+        "file" -> IconSpec.File(o.getString("name"))
         else -> IconSpec.Auto
     }
 

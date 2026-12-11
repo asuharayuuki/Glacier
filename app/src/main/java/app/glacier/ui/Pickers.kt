@@ -1,5 +1,7 @@
 package app.glacier.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,11 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +77,7 @@ import app.glacier.data.AppEntry
 import app.glacier.data.IconSpec
 import app.glacier.shortcut.ShortcutIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The icon of a shortcut, from its [IconSpec]. */
@@ -304,11 +310,12 @@ fun IconPickerDialog(
             PrimaryTabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("アプリ") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("アイコンパック") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("ファイル") })
             }
-            if (tab == 0) {
-                AppIconTab(vm, autoLabel, fallbackPackage, settings.iconPack, onPick)
-            } else {
-                IconPackTab(vm, onPick)
+            when (tab) {
+                0 -> AppIconTab(vm, autoLabel, fallbackPackage, settings.iconPack, onPick)
+                1 -> IconPackTab(vm, onPick)
+                else -> FileIconTab(vm, onPick)
             }
         }
     }
@@ -351,6 +358,40 @@ private fun AppIconTab(
                 )
             }
         }
+    }
+}
+
+/** Picks an image file; Glacier keeps its own copy, so the original may be deleted afterwards. */
+@Composable
+private fun FileIconTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    val openImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importing = true
+            scope.launch {
+                val icon = vm.importIcon(uri)
+                importing = false
+                if (icon != null) onPick(icon)
+            }
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+    ) {
+        Text(
+            "PNG・JPEG・WebP などの画像ファイルをアイコンにします。Glacier に取り込むので、元のファイルは後で消しても大丈夫です。正方形でない画像は、透明な余白を付けて正方形にします。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FilledTonalButton(onClick = { openImage.launch(arrayOf("image/*")) }, enabled = !importing) {
+            Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("画像ファイルを選択")
+        }
+        if (importing) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
     }
 }
 

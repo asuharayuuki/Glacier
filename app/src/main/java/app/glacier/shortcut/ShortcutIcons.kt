@@ -27,6 +27,7 @@ object ShortcutIcons {
         IconSpec.Auto -> fallbackPackage?.let { IconLoader.cached(it, iconPack) } ?: fallback
         is IconSpec.App -> IconLoader.cached(spec.packageName, iconPack)
         is IconSpec.Pack -> packCache.get(packKey(spec.pack, spec.drawable))
+        is IconSpec.File -> packCache.get(fileKey(spec.name))
     }
 
     /**
@@ -38,6 +39,7 @@ object ShortcutIcons {
             IconSpec.Auto -> fallbackPackage?.let { IconLoader.load(context, it, iconPack) }
             is IconSpec.App -> IconLoader.load(context, spec.packageName, iconPack)
             is IconSpec.Pack -> loadPackIcon(context, spec.pack, spec.drawable)
+            is IconSpec.File -> loadFileIcon(context, spec.name)
         }
         return bmp ?: default(context)
     }
@@ -53,6 +55,13 @@ object ShortcutIcons {
         return bmp
     }
 
+    /** An icon picked from a file. Stored names are never reused, so caching by name is safe. */
+    private fun loadFileIcon(context: Context, name: String): Bitmap? {
+        val key = fileKey(name)
+        packCache.get(key)?.let { return it }
+        return CustomIcons.load(context, name)?.also { packCache.put(key, it) }
+    }
+
     fun cachedPackIcon(pack: String, name: String): Bitmap? = packCache.get(packKey(pack, name))
 
     /** Glacier's own icon, for shortcuts with no app to take an icon from. */
@@ -62,4 +71,6 @@ object ShortcutIcons {
     }
 
     private fun packKey(pack: String, name: String) = "$pack|$name"
+
+    private fun fileKey(name: String) = "file:$name"
 }

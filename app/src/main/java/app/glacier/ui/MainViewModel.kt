@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.glacier.GlacierApp
 import app.glacier.data.ActivityItem
@@ -12,6 +13,7 @@ import app.glacier.data.Backup
 import app.glacier.data.LabelCommand
 import app.glacier.data.GlacierShortcut
 import app.glacier.data.IconSpec
+import app.glacier.data.ShortcutJson
 import app.glacier.data.AppSort
 import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
@@ -23,6 +25,7 @@ import app.glacier.iconpack.IconPackInfo
 import app.glacier.iconpack.IconPackManager
 import app.glacier.notify.FreezeNotifier
 import app.glacier.root.RootShell
+import app.glacier.shortcut.CustomIcons
 import app.glacier.shortcut.LauncherShortcuts
 import app.glacier.shortcut.ShortcutIcons
 import app.glacier.shortcut.ShortcutRunner
@@ -36,9 +39,15 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val KEY_DRAFT = "draft"
+private const val KEY_DRAFT_ORIGINAL = "draft_original"
 private const val PIN_UNSUPPORTED = "このランチャーはホーム画面へのショートカット追加に対応していません"
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(
+    application: Application,
+    /** Survives the process ending in the background, unlike the fields of this class. */
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
 
     private val app = application as GlacierApp
     private val store = app.store
@@ -225,17 +234,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Runs a disable condition once, for the editor's preview. */
     suspend fun testDisableCommand(command: LabelCommand): String = app.labels.testDisabled(command)
 
-    /** The shortcut being edited (a copy; saved with [saveDraft]). Kept here so it survives rotation. */
-    private val _draft = MutableStateFlow<GlacierShortcut?>(null)
+    /**
+     * The shortcut being edited (a copy; saved with [saveDraft]). Also kept in [savedState], so the
+     * editor comes back as it was when Glacier returns after its process ended in the background.
+     */
+    private val _draft = MutableStateFlow(readDraft(KEY_DRAFT))
     val draft: StateFlow<GlacierShortcut?> = _draft.asStateFlow()
+
+    /** The draft as the editor opened it, to tell whether anything changed. */
+    var draftOriginal: GlacierShortcut? = readDraft(KEY_DRAFT_ORIGINAL)
+        private set
 
     /** Whether [draft] is a new shortcut, not yet saved. */
     val draftIsNew: Boolean get() = _draft.value?.let { store.shortcut(it.id) == null } ?: true
 
-    fun startNewShortcut() { _draft.value = GlacierShortcut() }
-    fun startEditShortcut(id: String) { _draft.value = store.shortcut(id) }
+    fun startNewShortcut() = startDraft(GlacierShortcut())
+    fun startEditShortcut(id: String) = startDraft(store.shortcut(id))
     fun updateDraft(transform: (GlacierShortcut) -> GlacierShortcut) {
-        _draft.value = _draft.value?.let(transform)
+        setDraft(_draft.value?.let(transform))
+    }
+
+    private fun startDraft(d: GlacierShortcut?) {
+        draftOriginal = d
+        savedState[KEY_DRAFT_ORIGINAL] = d?.let { ShortcutJson.toArray(listOf(it)).toString() }
+        setDraft(d)
+    }
+
+    private fun setDraft(d: GlacierShortcut?) {
+        _draft.value = d
+        savedState[KEY_DRAFT] = d?.let { ShortcutJson.toArray(listOf(it)).toString() }
+        if (d == null) {
+            draftOriginal = null
+            savedState[KEY_DRAFT_ORIGINAL] = null
+        }
+    }
+
+    private fun readDraft(key: String): GlacierShortcut? =
+        savedState.get<String>(key)?.let { ShortcutJson.read(it).firstOrNull() }
+
+    /** Copies an image file as an icon; null (with a message) if it cannot be read as an image. */
+    suspend fun importIcon(uri: Uri): IconSpec.File? {
+        val name = withContext(Dispatchers.IO) { CustomIcons.import(app, uri) }
+        if (name == null) _messages.send("画像を読み込めませんでした")
+        return name?.let { IconSpec.File(it) }
+    }
+
+    /** Deletes icon files no shortcut (nor the open editor) uses any more. */
+    private fun cleanupIcons() {
+        val keep = (store.shortcuts.value + listOfNotNull(_draft.value, draftOriginal))
+            .mapNotNull { (it.icon as? IconSpec.File)?.name }
+            .toSet()
+        viewModelScope.launch(Dispatchers.IO) { CustomIcons.cleanup(app, keep) }
     }
 
     /** Saves the draft. Returns why it cannot be saved, or null when saved. */
@@ -248,7 +297,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             disabledWhen = d.disabledWhen?.takeIf { it.command.isNotBlank() },
         )
         store.saveShortcut(saved)
-        _draft.value = null
+        setDraft(null)
+        cleanupIcons()
         refreshPackages(saved.unfreeze)
         viewModelScope.launch {
             val icon = withContext(Dispatchers.IO) { shortcutIcon(saved) }
@@ -258,13 +308,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
-    fun discardDraft() { _draft.value = null }
+    fun discardDraft() {
+        setDraft(null)
+        cleanupIcons()
+    }
 
     fun deleteShortcut(id: String) {
         store.deleteShortcut(id)
         LauncherShortcuts.remove(app, id)
         app.labels.forget(id)
-        if (_draft.value?.id == id) _draft.value = null
+        if (_draft.value?.id == id) setDraft(null)
+        cleanupIcons()
     }
 
     fun reorderShortcuts(ids: List<String>) = store.setShortcutOrder(ids)
@@ -300,7 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun exportBackup(uri: Uri) = viewModelScope.launch {
         val result = runCatching {
             withContext(Dispatchers.IO) {
-                app.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(store.exportBackup().toByteArray()) }
+                app.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(store.exportBackup { name -> CustomIcons.bytes(app, name) }.toByteArray()) }
             }
         }
         _messages.send(
@@ -320,7 +374,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val oldIds = store.shortcuts.value.map { it.id }.toSet()
         val packChanged = backup.settings.iconPack != settings.value.iconPack
         if (packChanged) withContext(Dispatchers.IO) { IconLoader.clear(app) }
+        // Icons picked from files come with the backup; write them before anything shows them.
+        withContext(Dispatchers.IO) { backup.icons.forEach { (name, bytes) -> CustomIcons.write(app, name, bytes) } }
         store.restore(backup)
+        cleanupIcons()
         // Pinned copies: removed shortcuts stop working, the others take the restored name and icon.
         (oldIds - backup.shortcuts.map { it.id }.toSet()).forEach {
             LauncherShortcuts.remove(app, it)

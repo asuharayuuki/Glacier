@@ -104,7 +104,8 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
     val apps by vm.apps.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val isNew = remember(d.id) { vm.draftIsNew }
-    val original = remember(d.id) { d }
+    // From the view model, so it is still the opened state after Glacier's process came back.
+    val original = remember(d.id) { vm.draftOriginal ?: d }
     var picker by rememberSaveable { mutableStateOf<EditPicker?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
