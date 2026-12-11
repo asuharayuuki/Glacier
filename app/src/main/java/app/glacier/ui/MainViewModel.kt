@@ -5,7 +5,10 @@ import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.glacier.GlacierApp
+import app.glacier.data.ActivityItem
 import app.glacier.data.AppEntry
+import app.glacier.data.GlacierShortcut
+import app.glacier.data.IconSpec
 import app.glacier.data.AppSort
 import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
@@ -17,6 +20,9 @@ import app.glacier.iconpack.IconPackInfo
 import app.glacier.iconpack.IconPackManager
 import app.glacier.notify.FreezeNotifier
 import app.glacier.root.RootShell
+import app.glacier.shortcut.LauncherShortcuts
+import app.glacier.shortcut.ShortcutIcons
+import app.glacier.shortcut.ShortcutRunner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -27,6 +33,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val PIN_UNSUPPORTED = "このランチャーはホーム画面へのショートカット追加に対応していません"
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as GlacierApp
@@ -36,6 +44,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val tabs: StateFlow<List<FreezeTab>> = store.tabs
     val selectedTab: StateFlow<String> = store.selectedTab
     val settings: StateFlow<Settings> = store.settings
+    val shortcuts: StateFlow<List<GlacierShortcut>> = store.shortcuts
 
     private val _apps = MutableStateFlow<Map<String, AppEntry>>(emptyMap())
     val apps: StateFlow<Map<String, AppEntry>> = _apps.asStateFlow()
@@ -177,6 +186,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- shortcuts ----
+
+    fun runShortcut(id: String) {
+        val shortcut = store.shortcut(id) ?: return
+        runOp(shortcut.unfreeze, showSuccess = false) { ShortcutRunner.run(app, shortcut) }
+    }
+
+    /** The shortcut being edited (a copy; saved with [saveDraft]). Kept here so it survives rotation. */
+    private val _draft = MutableStateFlow<GlacierShortcut?>(null)
+    val draft: StateFlow<GlacierShortcut?> = _draft.asStateFlow()
+
+    /** Whether [draft] is a new shortcut, not yet saved. */
+    val draftIsNew: Boolean get() = _draft.value?.let { store.shortcut(it.id) == null } ?: true
+
+    fun startNewShortcut() { _draft.value = GlacierShortcut() }
+    fun startEditShortcut(id: String) { _draft.value = store.shortcut(id) }
+    fun updateDraft(transform: (GlacierShortcut) -> GlacierShortcut) {
+        _draft.value = _draft.value?.let(transform)
+    }
+
+    /** Saves the draft. Returns why it cannot be saved, or null when saved. */
+    fun saveDraft(): String? {
+        val d = _draft.value ?: return null
+        d.error()?.let { return it }
+        val saved = d.copy(name = d.name.trim().ifEmpty { defaultName(d) })
+        store.saveShortcut(saved)
+        _draft.value = null
+        refreshPackages(saved.unfreeze)
+        viewModelScope.launch {
+            val icon = withContext(Dispatchers.IO) { shortcutIcon(saved) }
+            LauncherShortcuts.update(app, saved, icon)
+        }
+        return null
+    }
+
+    fun discardDraft() { _draft.value = null }
+
+    fun deleteShortcut(id: String) {
+        store.deleteShortcut(id)
+        LauncherShortcuts.remove(app, id)
+        if (_draft.value?.id == id) _draft.value = null
+    }
+
+    fun reorderShortcuts(ids: List<String>) = store.setShortcutOrder(ids)
+
+    /** A name for a shortcut saved without one. */
+    private fun defaultName(s: GlacierShortcut): String =
+        s.iconPackage?.let { _apps.value[it]?.label } ?: "ショートカット"
+
+    private fun shortcutIcon(s: GlacierShortcut) =
+        ShortcutIcons.load(app, s.icon, s.iconPackage, settings.value.iconPack)
+
+    fun pinShortcut(id: String) = viewModelScope.launch {
+        val s = store.shortcut(id) ?: return@launch
+        val icon = withContext(Dispatchers.IO) { shortcutIcon(s) }
+        if (!LauncherShortcuts.pinShortcut(app, s, icon)) _messages.send(PIN_UNSUPPORTED)
+    }
+
+    /** Pins a shortcut that opens [pkg] (unfreezing it first), with a custom name and icon. */
+    fun pinApp(pkg: String, name: String, icon: IconSpec) = viewModelScope.launch {
+        val label = name.trim().ifEmpty { _apps.value[pkg]?.label ?: pkg }
+        val bmp = withContext(Dispatchers.IO) { ShortcutIcons.load(app, icon, pkg, settings.value.iconPack) }
+        if (!LauncherShortcuts.pinApp(app, pkg, label, bmp)) _messages.send(PIN_UNSUPPORTED)
+    }
+
+    suspend fun activities(pkg: String): List<ActivityItem> =
+        withContext(Dispatchers.IO) { app.apps.activities(pkg) }
+
+    suspend fun iconPackDrawables(pack: String): List<String> =
+        withContext(Dispatchers.IO) { IconPackManager.drawableNames(app, pack) }
+
     fun unfreezeAll() = runOp(store.allListedPackages() + store.frozenByApp, verb = "解凍") { freezer.unfreezeAll() }
 
     private fun runOp(
@@ -196,13 +276,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshPackages(affected)
         when (result) {
-            is OpResult.Success -> if (showSuccess) {
+            is OpResult.Success -> if (result.toast != null) {
+                Toast.makeText(app, result.toast, Toast.LENGTH_LONG).show()
+            } else if (showSuccess) {
                 val label = result.packages.singleOrNull()?.let { _apps.value[it]?.label }
                 _messages.send(if (label != null) "$label を${verb}しました" else "${result.count} 件のアプリを${verb}しました")
             }
             OpResult.NothingToDo -> if (verb.isNotEmpty()) _messages.send("${verb}するアプリがありません")
             is OpResult.Failure -> {
-                _messages.send(result.message)
+                if (result.asToast) Toast.makeText(app, result.message, Toast.LENGTH_LONG).show()
+                else _messages.send(result.message)
                 checkRoot()
             }
         }
@@ -214,6 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addTab(name: String) = store.addTab(name.ifBlank { "新しいタブ" })
     fun renameTab(id: String, name: String) { if (name.isNotBlank()) store.renameTab(id, name) }
     fun deleteTab(id: String) = store.deleteTab(id)
+    fun moveTab(id: String, delta: Int) = store.moveTab(id, delta)
     fun reorder(tabId: String, packages: List<String>) = store.setTabPackages(tabId, packages)
     fun removeFromTab(tabId: String, pkg: String) = store.removeFromTab(tabId, pkg)
     fun moveToTab(fromId: String, toId: String, pkg: String) = store.moveToTab(fromId, toId, pkg)

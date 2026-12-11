@@ -1,0 +1,503 @@
+package app.glacier.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.glacier.data.ActivityItem
+import app.glacier.data.AppEntry
+import app.glacier.data.IconSpec
+import app.glacier.shortcut.ShortcutIcons
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The icon of a shortcut, from its [IconSpec]. */
+@Composable
+fun ShortcutIconImage(
+    spec: IconSpec,
+    fallbackPackage: String?,
+    iconPack: String?,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val bitmap: ImageBitmap? by produceState(
+        initialValue = remember(spec, fallbackPackage, iconPack) {
+            ShortcutIcons.cached(spec, fallbackPackage, iconPack)?.asImageBitmap()
+        },
+        spec, fallbackPackage, iconPack,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            ShortcutIcons.load(context, spec, fallbackPackage, iconPack)
+        }.asImageBitmap()
+    }
+    Box(modifier.size(size)) {
+        bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(size)) }
+    }
+}
+
+/** A full-screen dialog with a top bar, for the pickers below. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullScreenDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    actions: @Composable () -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "閉じる") }
+                        },
+                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        actions = { actions() },
+                    )
+                },
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit, placeholder: String) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        placeholder = { Text(placeholder) },
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, contentDescription = "クリア") }
+            }
+        },
+        singleLine = true,
+        shape = CircleShape,
+    )
+}
+
+@Composable
+private fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+/** Installed apps matching [query], user apps or system apps, by name. */
+@Composable
+private fun rememberAppList(apps: Map<String, AppEntry>, query: String, system: Boolean?): List<AppEntry> {
+    val sorted = remember(apps) { apps.values.sortedWith(compareBy({ it.isSystem }, { it.label.lowercase() })) }
+    val q = query.trim().lowercase()
+    return sorted.filter {
+        (system == null || it.isSystem == system) &&
+            (q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q))
+    }
+}
+
+/**
+ * Picks apps from the installed ones: several with [multiSelect] (confirmed with "完了"),
+ * otherwise one, picked with a tap.
+ */
+@Composable
+fun AppPickerDialog(
+    vm: MainViewModel,
+    title: String,
+    multiSelect: Boolean,
+    initial: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<String>) -> Unit,
+) {
+    val apps by vm.apps.collectAsStateWithLifecycle()
+    val catalogReady by vm.catalogReady.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    var showSystem by rememberSaveable { mutableStateOf(false) }
+    // Keeps the order apps were picked in.
+    var selection by remember { mutableStateOf(initial) }
+    val shown = rememberAppList(apps, query, showSystem)
+
+    FullScreenDialog(
+        title = title,
+        onDismiss = onDismiss,
+        actions = {
+            if (multiSelect) TextButton(onClick = { onConfirm(selection) }) { Text("完了（${selection.size}）") }
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            SearchField(query, { query = it }, "アプリ名・パッケージ名で検索")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SegmentedButton(
+                    selected = !showSystem,
+                    onClick = { showSystem = false },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                ) { Text("ユーザー") }
+                SegmentedButton(
+                    selected = showSystem,
+                    onClick = { showSystem = true },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                ) { Text("システム") }
+            }
+            when {
+                !catalogReady -> Centered { CircularProgressIndicator() }
+                shown.isEmpty() -> Centered { Text("該当するアプリがありません", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(shown, key = { it.packageName }) { entry ->
+                        val checked = entry.packageName in selection
+                        val toggle = {
+                            if (multiSelect) {
+                                selection = if (checked) selection - entry.packageName else selection + entry.packageName
+                            } else {
+                                onConfirm(listOf(entry.packageName))
+                            }
+                        }
+                        ListItem(
+                            modifier = Modifier.clickable(onClick = toggle),
+                            leadingContent = { AppIcon(entry.packageName, settings.iconPack, entry.frozen, size = 40.dp) },
+                            headlineContent = { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(entry.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingContent = if (multiSelect) {
+                                { Checkbox(checked = checked, onCheckedChange = { toggle() }) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Lists every activity of [packageName] (exported or not) and picks one. */
+@Composable
+fun ActivityPickerDialog(
+    vm: MainViewModel,
+    packageName: String,
+    onDismiss: () -> Unit,
+    onPick: (ActivityItem) -> Unit,
+) {
+    val apps by vm.apps.collectAsStateWithLifecycle()
+    val list by produceState<List<ActivityItem>?>(null, packageName) { value = vm.activities(packageName) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val q = query.trim().lowercase()
+
+    FullScreenDialog(title = "アクティビティ: ${apps[packageName]?.label ?: packageName}", onDismiss = onDismiss) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            SearchField(query, { query = it }, "名前・クラス名で検索")
+            val items = list
+            when {
+                items == null -> Centered { CircularProgressIndicator() }
+                items.isEmpty() -> Centered {
+                    Text("アクティビティが見つかりません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(
+                        items.filter { q.isEmpty() || it.label.lowercase().contains(q) || it.className.lowercase().contains(q) },
+                        key = { it.className },
+                    ) { a ->
+                        ListItem(
+                            modifier = Modifier.clickable { onPick(a) },
+                            overlineContent = when {
+                                a.launcher -> { { Text("ランチャー", color = MaterialTheme.colorScheme.primary) } }
+                                !a.exported -> { { Text("非公開（Root が必要）", color = MaterialTheme.colorScheme.tertiary) } }
+                                else -> null
+                            },
+                            headlineContent = { Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                Text(
+                                    a.className.removePrefix(packageName),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Picks a shortcut icon: automatic (the app it opens), any installed app's icon,
+ * or any icon of an installed icon pack.
+ */
+@Composable
+fun IconPickerDialog(
+    vm: MainViewModel,
+    autoLabel: String,
+    fallbackPackage: String?,
+    onDismiss: () -> Unit,
+    onPick: (IconSpec) -> Unit,
+) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(0) }
+    FullScreenDialog(title = "アイコンを選択", onDismiss = onDismiss) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            PrimaryTabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("アプリ") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("アイコンパック") })
+            }
+            if (tab == 0) {
+                AppIconTab(vm, autoLabel, fallbackPackage, settings.iconPack, onPick)
+            } else {
+                IconPackTab(vm, onPick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIconTab(
+    vm: MainViewModel,
+    autoLabel: String,
+    fallbackPackage: String?,
+    iconPack: String?,
+    onPick: (IconSpec) -> Unit,
+) {
+    val apps by vm.apps.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = rememberAppList(apps, query, system = null)
+    Column {
+        SearchField(query, { query = it }, "アプリ名・パッケージ名で検索")
+        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(key = "auto") {
+                ListItem(
+                    modifier = Modifier.clickable { onPick(IconSpec.Auto) },
+                    leadingContent = {
+                        if (fallbackPackage != null) {
+                            ShortcutIconImage(IconSpec.Auto, fallbackPackage, iconPack, 40.dp)
+                        } else {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(40.dp).padding(8.dp))
+                        }
+                    },
+                    headlineContent = { Text("自動") },
+                    supportingContent = { Text(autoLabel) },
+                )
+            }
+            items(shown, key = { it.packageName }) { entry ->
+                ListItem(
+                    modifier = Modifier.clickable { onPick(IconSpec.App(entry.packageName)) },
+                    leadingContent = { AppIcon(entry.packageName, iconPack, frozen = false, size = 40.dp) },
+                    headlineContent = { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(entry.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconPackTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
+    val packs by vm.iconPacks.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadIconPacks() }
+    var selectedPack by rememberSaveable { mutableStateOf<String?>(null) }
+    val pack = selectedPack?.takeIf { p -> packs.any { it.packageName == p } } ?: packs.firstOrNull()?.packageName
+    if (pack == null) {
+        Centered {
+            Text(
+                "対応するアイコンパック（ADW / Nova 形式）がインストールされていません",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    val names by produceState<List<String>?>(null, pack) { value = null; value = vm.iconPackDrawables(pack) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val q = query.trim().lowercase()
+    Column {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            packs.forEach { p ->
+                FilterChip(
+                    selected = p.packageName == pack,
+                    onClick = { selectedPack = p.packageName },
+                    label = { Text(p.label) },
+                )
+            }
+        }
+        SearchField(query, { query = it }, "アイコン名で検索")
+        val list = names
+        when {
+            list == null -> Centered { CircularProgressIndicator() }
+            list.isEmpty() -> Centered {
+                Text("このアイコンパックからアイコンを読み込めませんでした", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            else -> LazyVerticalGrid(
+                columns = GridCells.Adaptive(64.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+            ) {
+                items(list.filter { q.isEmpty() || it.lowercase().contains(q) }, key = { it }) { name ->
+                    PackIconCell(pack, name) { onPick(IconSpec.Pack(pack, name)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackIconCell(pack: String, name: String, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val bitmap by produceState(
+        initialValue = remember(pack, name) { ShortcutIcons.cachedPackIcon(pack, name)?.asImageBitmap() },
+        pack, name,
+    ) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { ShortcutIcons.loadPackIcon(context, pack, name) }?.asImageBitmap()
+        }
+    }
+    Box(
+        Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        bitmap?.let { Image(it, contentDescription = name, modifier = Modifier.fillMaxSize()) }
+    }
+}
+
+/** Name and icon for pinning an app to the home screen. */
+@Composable
+fun PinAppDialog(vm: MainViewModel, entry: AppEntry, onDismiss: () -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var name by rememberSaveable { mutableStateOf(entry.label) }
+    var icon by remember { mutableStateOf<IconSpec>(IconSpec.Auto) }
+    var picking by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ホーム画面に追加") },
+        text = {
+            Column {
+                Text(
+                    "タップすると、凍結中なら解凍してから「${entry.label}」を開きます。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.size(16.dp))
+                IconAndName(
+                    icon = icon,
+                    fallbackPackage = entry.packageName,
+                    iconPack = settings.iconPack,
+                    name = name,
+                    onNameChange = { name = it },
+                    onPickIcon = { picking = true },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.pinApp(entry.packageName, name, icon); onDismiss() }) { Text("追加") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+    )
+    if (picking) {
+        IconPickerDialog(
+            vm = vm,
+            autoLabel = "${entry.label} のアイコン",
+            fallbackPackage = entry.packageName,
+            onDismiss = { picking = false },
+            onPick = { icon = it; picking = false },
+        )
+    }
+}
+
+/** Icon (tap to change) beside a name field; used by the pin dialog and the shortcut editor. */
+@Composable
+fun IconAndName(
+    icon: IconSpec,
+    fallbackPackage: String?,
+    iconPack: String?,
+    name: String,
+    onNameChange: (String) -> Unit,
+    onPickIcon: () -> Unit,
+    namePlaceholder: String? = null,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onPickIcon).padding(6.dp),
+            ) {
+                ShortcutIconImage(icon, fallbackPackage, iconPack, 56.dp)
+            }
+            TextButton(onClick = onPickIcon, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("変更") }
+        }
+        Spacer(Modifier.width(12.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            label = { Text("名前") },
+            placeholder = namePlaceholder?.let { { Text(it) } },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}

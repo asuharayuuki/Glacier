@@ -4,7 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -25,12 +27,17 @@ import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
@@ -43,35 +50,23 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -92,12 +87,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.data.AppEntry
 import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeTab
+import app.glacier.data.GlacierShortcut
 
-private sealed interface TabDialog {
-    data object Add : TabDialog
-    data class Rename(val tab: FreezeTab) : TabDialog
-    data class Delete(val tab: FreezeTab) : TabDialog
+private sealed interface HomeDialog {
+    data object AddTab : HomeDialog
+    data class RenameTab(val tab: FreezeTab) : HomeDialog
+    data class DeleteTab(val tab: FreezeTab) : HomeDialog
+    /** "アプリを追加" from the top menu with several tabs: which tab to add to. */
+    data object ChooseTab : HomeDialog
+    data class PinApp(val pkg: String) : HomeDialog
+    data class DeleteShortcut(val shortcut: GlacierShortcut) : HomeDialog
 }
+
+/** Section key of the shortcuts block at the top of the home grid. */
+private const val SHORTCUTS_SECTION = "__shortcuts__"
+
+/** Grid keys of shortcuts are prefixed so they never clash with package names. */
+private const val SC = "sc:"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,9 +112,11 @@ fun HomeScreen(
     snackbar: SnackbarHostState,
     onAddApps: (tabId: String) -> Unit,
     onSettings: () -> Unit,
+    onNewShortcut: () -> Unit,
+    onEditShortcut: (id: String) -> Unit,
 ) {
     val tabs by vm.tabs.collectAsStateWithLifecycle()
-    val selectedId by vm.selectedTab.collectAsStateWithLifecycle()
+    val shortcuts by vm.shortcuts.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -117,32 +125,27 @@ fun HomeScreen(
     val root by vm.root.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val tab = tabs.firstOrNull { it.id == selectedId } ?: tabs.first()
-    val tabIndex = tabs.indexOf(tab)
-    var dialog by remember { mutableStateOf<TabDialog?>(null) }
-    var menuPkg by remember { mutableStateOf<String?>(null) }
+    var dialog by remember { mutableStateOf<HomeDialog?>(null) }
+    var menuKey by remember { mutableStateOf<String?>(null) }
     var riskConfirm by remember { mutableStateOf<AppEntry?>(null) }
-    var tabMenu by remember { mutableStateOf(false) }
+    var topMenu by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    val scope = rememberCoroutineScope()
-    var reordering by remember { mutableStateOf(false) }
-    val pagerState = rememberPagerState(initialPage = tabIndex.coerceAtLeast(0)) { tabs.size }
-    val currentTabs by rememberUpdatedState(tabs)
 
-    // Swiping the pager selects the tab.
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            currentTabs.getOrNull(page)?.let { vm.selectTab(it.id) }
+    val tabOf = remember(tabs) { tabs.flatMap { t -> t.packages.map { it to t } }.toMap() }
+    val shortcutById = remember(shortcuts) { shortcuts.associateBy { it.id } }
+    // Shortcuts first (like a tab of their own), then every tab, all in one vertical list.
+    val sections = buildList {
+        if (shortcuts.isNotEmpty()) {
+            add(GridSection(SHORTCUTS_SECTION, shortcuts.map { SC + it.id }) { keys ->
+                vm.reorderShortcuts(keys.map { it.removePrefix(SC) })
+            })
+        }
+        tabs.forEach { t ->
+            add(GridSection(t.id, t.packages.filter { it in apps }) { vm.reorder(t.id, it) })
         }
     }
-    // A tab selected elsewhere (new tab, deleted tab) moves the pager.
-    // The tab actually on screen; menus and "add apps" act on this one.
-    val shownTab = tabs.getOrNull(pagerState.currentPage) ?: tab
-    LaunchedEffect(tabIndex, tabs.size) {
-        if (tabIndex >= 0 && tabIndex != pagerState.currentPage && !pagerState.isScrollInProgress) {
-            withFrameNanos { } // let the pager measure a newly added page first
-            pagerState.animateScrollToPage(tabIndex)
-        }
+    val addApps = {
+        if (tabs.size == 1) onAddApps(tabs.first().id) else dialog = HomeDialog.ChooseTab
     }
 
     Scaffold(
@@ -153,36 +156,30 @@ fun HomeScreen(
                 scrollBehavior = scrollBehavior,
                 actions = {
                     Box {
-                        IconButton(onClick = { tabMenu = true }) {
+                        IconButton(onClick = { topMenu = true }) {
                             Icon(Icons.Outlined.MoreVert, contentDescription = "メニュー")
                         }
-                        DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
+                        DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("アプリを追加") },
                                 leadingIcon = { Icon(Icons.Filled.Add, null) },
-                                onClick = { tabMenu = false; onAddApps(shownTab.id) },
+                                onClick = { topMenu = false; addApps() },
                             )
-                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("新しいショートカット") },
+                                leadingIcon = { Icon(Icons.Outlined.Bolt, null) },
+                                onClick = { topMenu = false; onNewShortcut() },
+                            )
                             DropdownMenuItem(
                                 text = { Text("新しいタブ") },
                                 leadingIcon = { Icon(Icons.Outlined.Tab, null) },
-                                onClick = { tabMenu = false; dialog = TabDialog.Add },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("タブ名を変更") },
-                                leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
-                                onClick = { tabMenu = false; dialog = TabDialog.Rename(shownTab) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("タブを削除") },
-                                leadingIcon = { Icon(Icons.Outlined.Delete, null) },
-                                onClick = { tabMenu = false; dialog = TabDialog.Delete(shownTab) },
+                                onClick = { topMenu = false; dialog = HomeDialog.AddTab },
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("設定") },
                                 leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                onClick = { tabMenu = false; onSettings() },
+                                onClick = { topMenu = false; onSettings() },
                             )
                         }
                     }
@@ -200,84 +197,126 @@ fun HomeScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (root == false) RootWarning(onRetry = { vm.checkRoot() })
-
-            PrimaryScrollableTabRow(
-                selectedTabIndex = pagerState.currentPage.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
-                edgePadding = 8.dp,
-            ) {
-                tabs.forEachIndexed { index, t ->
-                    Tab(
-                        selected = index == pagerState.currentPage,
-                        onClick = {
-                            vm.selectTab(t.id)
-                            scope.launch { pagerState.animateScrollToPage(index) }
-                        },
-                        text = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-            }
             Box(Modifier.fillMaxWidth().height(4.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-
-            // Swipe the list horizontally to switch tabs (disabled while an icon is being dragged).
-            HorizontalPager(
-                state = pagerState,
-                key = { tabs.getOrNull(it)?.id ?: it },
-                userScrollEnabled = !reordering,
-                beyondViewportPageCount = 1,
+            // Pull down to re-read the frozen state of every app.
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = { vm.pullRefresh() },
                 modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                val pageTab = tabs.getOrNull(page) ?: return@HorizontalPager
-                val packages = pageTab.packages.filter { it in apps }
-                // Pull down to re-read the frozen state of every app.
-                PullToRefreshBox(
-                    isRefreshing = refreshing,
-                    onRefresh = { vm.pullRefresh() },
+            ) {
+                if (loading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    return@PullToRefreshBox
+                }
+                SectionedReorderableGrid(
+                    sections = sections,
+                    onItemClick = { key ->
+                        if (!busy) {
+                            if (key.startsWith(SC)) vm.runShortcut(key.removePrefix(SC)) else vm.launch(key)
+                        }
+                    },
+                    onItemLongPress = { menuKey = it },
+                    columns = settings.gridColumns,
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 96.dp),
                     modifier = Modifier.fillMaxSize(),
-                ) {
-                    when {
-                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                        packages.isEmpty() -> EmptyTab { onAddApps(pageTab.id) }
-                        else -> ReorderableAppGrid(
-                            items = packages,
-                            onReorder = { vm.reorder(pageTab.id, it) },
-                            onItemClick = { if (!busy) vm.launch(it) },
-                            onItemLongPress = { menuPkg = it },
-                            onDraggingChange = { reordering = it },
-                            columns = settings.gridColumns,
-                            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 96.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) { pkg, dragging ->
-                            val entry = apps[pkg] ?: return@ReorderableAppGrid
-                            AppGridItem(
-                                entry = entry,
-                                iconPack = settings.iconPack,
-                                iconSize = settings.iconSize.dp,
-                                badgePosition = settings.badgePosition,
-                                twoLineLabel = settings.twoLineLabels,
-                                dragging = dragging,
-                            )
-                            AppMenu(
-                                entry = entry,
-                                expanded = menuPkg == pkg && page == pagerState.currentPage,
-                                otherTabs = tabs.filter { it.id != pageTab.id },
-                                onDismiss = { menuPkg = null },
-                                onLaunch = { vm.launch(pkg) },
-                                onToggleFreeze = {
-                                    if (!entry.frozen && entry.risk != null) riskConfirm = entry else vm.toggleFreeze(pkg)
-                                },
-                                onMove = { vm.moveToTab(pageTab.id, it.id, pkg) },
-                                onRemove = { vm.removeFromTab(pageTab.id, pkg) },
-                                onInfo = {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")),
+                    header = { section, index ->
+                        if (section.key == SHORTCUTS_SECTION) {
+                            SectionHeader("ショートカット", first = index == 0) { close ->
+                                DropdownMenuItem(
+                                    text = { Text("新しいショートカット") },
+                                    leadingIcon = { Icon(Icons.Outlined.Bolt, null) },
+                                    onClick = { close(); onNewShortcut() },
+                                )
+                            }
+                        } else {
+                            val tab = tabs.firstOrNull { it.id == section.key } ?: return@SectionedReorderableGrid
+                            val tabIndex = tabs.indexOf(tab)
+                            SectionHeader(tab.name, first = index == 0) { close ->
+                                DropdownMenuItem(
+                                    text = { Text("アプリを追加") },
+                                    leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                    onClick = { close(); onAddApps(tab.id) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("タブ名を変更") },
+                                    leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                                    onClick = { close(); dialog = HomeDialog.RenameTab(tab) },
+                                )
+                                if (tabIndex > 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("上へ移動") },
+                                        leadingIcon = { Icon(Icons.Outlined.ArrowUpward, null) },
+                                        onClick = { close(); vm.moveTab(tab.id, -1) },
                                     )
-                                },
-                            )
+                                }
+                                if (tabIndex < tabs.size - 1) {
+                                    DropdownMenuItem(
+                                        text = { Text("下へ移動") },
+                                        leadingIcon = { Icon(Icons.Outlined.ArrowDownward, null) },
+                                        onClick = { close(); vm.moveTab(tab.id, 1) },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("タブを削除") },
+                                    leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                                    onClick = { close(); dialog = HomeDialog.DeleteTab(tab) },
+                                )
+                            }
                         }
+                    },
+                    empty = { section -> EmptySection(onAddApps = { onAddApps(section.key) }) },
+                ) { key, dragging ->
+                    if (key.startsWith(SC)) {
+                        val shortcut = shortcutById[key.removePrefix(SC)] ?: return@SectionedReorderableGrid
+                        GridTile(
+                            label = shortcut.name,
+                            iconSize = settings.iconSize.dp,
+                            twoLineLabel = settings.twoLineLabels,
+                            dragging = dragging,
+                            frozenMark = false,
+                        ) { size ->
+                            ShortcutIconImage(shortcut.icon, shortcut.iconPackage, settings.iconPack, size)
+                        }
+                        ShortcutMenu(
+                            shortcut = shortcut,
+                            expanded = menuKey == key,
+                            onDismiss = { menuKey = null },
+                            onRun = { vm.runShortcut(shortcut.id) },
+                            onEdit = { onEditShortcut(shortcut.id) },
+                            onPin = { vm.pinShortcut(shortcut.id) },
+                            onDelete = { dialog = HomeDialog.DeleteShortcut(shortcut) },
+                        )
+                    } else {
+                        val entry = apps[key] ?: return@SectionedReorderableGrid
+                        val tab = tabOf[key]
+                        AppGridItem(
+                            entry = entry,
+                            iconPack = settings.iconPack,
+                            iconSize = settings.iconSize.dp,
+                            badgePosition = settings.badgePosition,
+                            twoLineLabel = settings.twoLineLabels,
+                            dragging = dragging,
+                        )
+                        AppMenu(
+                            entry = entry,
+                            expanded = menuKey == key,
+                            otherTabs = tabs.filter { it.id != tab?.id },
+                            onDismiss = { menuKey = null },
+                            onLaunch = { vm.launch(key) },
+                            onToggleFreeze = {
+                                if (!entry.frozen && entry.risk != null) riskConfirm = entry else vm.toggleFreeze(key)
+                            },
+                            onPin = { dialog = HomeDialog.PinApp(key) },
+                            onMove = { if (tab != null) vm.moveToTab(tab.id, it.id, key) },
+                            onRemove = { if (tab != null) vm.removeFromTab(tab.id, key) },
+                            onInfo = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$key")),
+                                )
+                            },
+                        )
                     }
                 }
             }
@@ -297,19 +336,19 @@ fun HomeScreen(
     }
 
     when (val d = dialog) {
-        TabDialog.Add -> NameDialog(
+        HomeDialog.AddTab -> NameDialog(
             title = "新しいタブ",
             initial = "",
             onDismiss = { dialog = null },
             onConfirm = { vm.addTab(it); dialog = null },
         )
-        is TabDialog.Rename -> NameDialog(
+        is HomeDialog.RenameTab -> NameDialog(
             title = "タブ名を変更",
             initial = d.tab.name,
             onDismiss = { dialog = null },
             onConfirm = { vm.renameTab(d.tab.id, it); dialog = null },
         )
-        is TabDialog.Delete -> AlertDialog(
+        is HomeDialog.DeleteTab -> AlertDialog(
             onDismissRequest = { dialog = null },
             icon = { Icon(Icons.Outlined.Delete, null) },
             title = { Text("タブを削除") },
@@ -319,7 +358,87 @@ fun HomeScreen(
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("キャンセル") } },
         )
+        HomeDialog.ChooseTab -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("追加先のタブ") },
+            text = {
+                LazyColumn {
+                    items(tabs, key = { it.id }) { t ->
+                        ListItem(
+                            modifier = Modifier.clickable { dialog = null; onAddApps(t.id) },
+                            leadingContent = { Icon(Icons.Outlined.Tab, null) },
+                            headlineContent = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text("キャンセル") } },
+        )
+        is HomeDialog.PinApp -> {
+            apps[d.pkg]?.let { PinAppDialog(vm, it, onDismiss = { dialog = null }) }
+        }
+        is HomeDialog.DeleteShortcut -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            icon = { Icon(Icons.Outlined.Delete, null) },
+            title = { Text("ショートカットを削除") },
+            text = { Text("「${d.shortcut.name}」を削除しますか？ホーム画面に追加したものも使えなくなります。") },
+            confirmButton = {
+                TextButton(onClick = { vm.deleteShortcut(d.shortcut.id); dialog = null }) { Text("削除") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("キャンセル") } },
+        )
         null -> Unit
+    }
+}
+
+/** Title of a block of the home grid (the shortcuts or a tab), with its menu; a divider separates blocks. */
+@Composable
+private fun SectionHeader(
+    title: String,
+    first: Boolean,
+    menu: @Composable (close: () -> Unit) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        if (!first) HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                IconButton(onClick = { open = true }) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "「$title」のメニュー")
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    menu { open = false }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptySection(onAddApps: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "アプリがありません",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onAddApps) {
+            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("アプリを追加")
+        }
     }
 }
 
@@ -331,6 +450,22 @@ private fun AppGridItem(
     badgePosition: BadgePosition,
     twoLineLabel: Boolean,
     dragging: Boolean,
+) {
+    val markOnLabel = entry.frozen && badgePosition == BadgePosition.LABEL
+    GridTile(entry.label, iconSize, twoLineLabel, dragging, frozenMark = markOnLabel) { size ->
+        AppIcon(entry.packageName, iconPack, entry.frozen && !markOnLabel, size = size)
+    }
+}
+
+/** An icon with its name below, as on a launcher. [frozenMark] puts the snowflake left of the name. */
+@Composable
+private fun GridTile(
+    label: String,
+    iconSize: Dp,
+    twoLineLabel: Boolean,
+    dragging: Boolean,
+    frozenMark: Boolean,
+    icon: @Composable (size: Dp) -> Unit,
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -350,18 +485,17 @@ private fun AppGridItem(
     ) {
         // Never wider than the cell, so a large icon still fits with many columns.
         val size = minOf(iconSize, maxWidth)
-        val markOnLabel = entry.frozen && badgePosition == BadgePosition.LABEL
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            AppIcon(entry.packageName, iconPack, entry.frozen && !markOnLabel, size = size)
+            icon(size)
             Spacer(Modifier.height(6.dp))
             val lines = if (twoLineLabel) 2 else 1
-            if (markOnLabel) {
+            if (frozenMark) {
                 // The snowflake is inline text content, so it stays left of the name on either line count.
                 Text(
                     text = buildAnnotatedString {
                         appendInlineContent(FROZEN_MARK, "❄")
-                        append('\u00A0')
-                        append(entry.label)
+                        append(' ')
+                        append(label)
                     },
                     inlineContent = frozenMarkContent,
                     style = MaterialTheme.typography.labelMedium,
@@ -372,7 +506,7 @@ private fun AppGridItem(
                 )
             } else {
                 Text(
-                    text = entry.label,
+                    text = label,
                     style = MaterialTheme.typography.labelMedium,
                     minLines = lines,
                     maxLines = lines,
@@ -407,19 +541,13 @@ private fun AppMenu(
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
     onToggleFreeze: () -> Unit,
+    onPin: () -> Unit,
     onMove: (FreezeTab) -> Unit,
     onRemove: () -> Unit,
     onInfo: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        Text(
-            entry.label,
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        HorizontalDivider()
+        MenuTitle(entry.label)
         DropdownMenuItem(
             text = { Text("起動") },
             leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
@@ -429,6 +557,11 @@ private fun AppMenu(
             text = { Text(if (entry.frozen) "解凍" else "凍結") },
             leadingIcon = { Icon(if (entry.frozen) Icons.Outlined.LockOpen else Icons.Filled.AcUnit, null) },
             onClick = { onDismiss(); onToggleFreeze() },
+        )
+        DropdownMenuItem(
+            text = { Text("ホーム画面に追加") },
+            leadingIcon = { Icon(Icons.Outlined.AddToHomeScreen, null) },
+            onClick = { onDismiss(); onPin() },
         )
         otherTabs.forEach { t ->
             DropdownMenuItem(
@@ -451,35 +584,50 @@ private fun AppMenu(
 }
 
 @Composable
-private fun EmptyTab(onAddApps: () -> Unit) {
-    Column(
-        // Scrollable so the pull-to-refresh gesture also works on an empty tab.
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            Icons.Outlined.Apps,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.outline,
+private fun ShortcutMenu(
+    shortcut: GlacierShortcut,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onRun: () -> Unit,
+    onEdit: () -> Unit,
+    onPin: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        MenuTitle(shortcut.name)
+        DropdownMenuItem(
+            text = { Text("実行") },
+            leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
+            onClick = { onDismiss(); onRun() },
         )
-        Spacer(Modifier.height(16.dp))
-        Text("このタブにはアプリがありません", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "凍結したいアプリを追加してください。長押しでドラッグすると並べ替えられます。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+        DropdownMenuItem(
+            text = { Text("編集") },
+            leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+            onClick = { onDismiss(); onEdit() },
         )
-        Spacer(Modifier.height(24.dp))
-        FilledTonalButton(onClick = onAddApps) {
-            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("アプリを追加")
-        }
+        DropdownMenuItem(
+            text = { Text("ホーム画面に追加") },
+            leadingIcon = { Icon(Icons.Outlined.AddToHomeScreen, null) },
+            onClick = { onDismiss(); onPin() },
+        )
+        DropdownMenuItem(
+            text = { Text("削除") },
+            leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+            onClick = { onDismiss(); onDelete() },
+        )
     }
+}
+
+@Composable
+private fun MenuTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    HorizontalDivider()
 }
 
 @Composable

@@ -36,6 +36,8 @@ object IconPackManager {
     ) {
         fun drawableNameFor(pkg: String, activity: String?): String? =
             activity?.let { byComponent["$pkg/$it"] } ?: byPackage[pkg]
+
+        fun allDrawableNames(): List<String> = byComponent.values.distinct().sorted()
     }
 
     @Volatile
@@ -71,6 +73,46 @@ object IconPackManager {
         val pack = get(context, packName) ?: return null
         val name = pack.drawableNameFor(pkg, activity) ?: return null
         return drawable(pack, name)
+    }
+
+    /** A drawable of the pack by resource name. Must be called off the main thread. */
+    fun loadDrawable(context: Context, packName: String, name: String): Drawable? {
+        val pack = get(context, packName) ?: return null
+        return drawable(pack, name)
+    }
+
+    /**
+     * Every icon the pack offers, for picking one by hand: the names in its `drawable.xml`
+     * (res/xml or assets), or else every drawable its `appfilter.xml` maps to.
+     * Must be called off the main thread.
+     */
+    @SuppressLint("DiscouragedApi")
+    fun drawableNames(context: Context, packName: String): List<String> {
+        val pack = get(context, packName) ?: return emptyList()
+        val res = pack.resources
+        val parser: XmlPullParser? = runCatching {
+            val xmlId = res.getIdentifier("drawable", "xml", packName)
+            if (xmlId != 0) {
+                res.getXml(xmlId)
+            } else {
+                XmlPullParserFactory.newInstance().newPullParser()
+                    .apply { setInput(res.assets.open("drawable.xml"), "UTF-8") }
+            }
+        }.getOrNull()
+        val names = LinkedHashSet<String>()
+        if (parser != null) {
+            runCatching {
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG && parser.name == "item") {
+                        parser.getAttributeValue(null, "drawable")?.takeIf { it.isNotEmpty() }?.let(names::add)
+                    }
+                    event = parser.next()
+                }
+            }
+        }
+        if (names.isEmpty()) names += pack.allDrawableNames()
+        return names.toList()
     }
 
     @SuppressLint("DiscouragedApi")

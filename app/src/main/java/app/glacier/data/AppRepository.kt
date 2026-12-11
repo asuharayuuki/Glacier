@@ -24,6 +24,13 @@ data class AppEntry(
     val risk: String? = null,
 )
 
+data class ActivityItem(
+    val className: String,
+    val label: String,
+    val exported: Boolean,
+    val launcher: Boolean,
+)
+
 /** Reads installed applications and their frozen (disabled / suspended) state. */
 class AppRepository(private val context: Context) {
 
@@ -88,6 +95,36 @@ class AppRepository(private val context: Context) {
         }.getOrDefault(emptyList())
         val ai = list.firstOrNull()?.activityInfo ?: return null
         return ComponentName(ai.packageName, ai.name)
+    }
+
+    /**
+     * Every activity of a package (also of a frozen one), launcher activities first,
+     * then exported ones. Must be called off the main thread.
+     */
+    fun activities(pkg: String): List<ActivityItem> {
+        val flags = (PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS or
+            PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS).toLong()
+        val info = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, flags.toInt())
+            }
+        }.getOrNull() ?: return emptyList()
+        val launcher = launcherComponent(pkg)?.className
+        return info.activities.orEmpty().map { ai ->
+            ActivityItem(
+                className = ai.name,
+                label = runCatching { ai.loadLabel(pm).toString() }.getOrDefault(ai.name.substringAfterLast('.')),
+                exported = ai.exported,
+                launcher = ai.name == launcher,
+            )
+        }.sortedWith(
+            compareByDescending<ActivityItem> { it.launcher }
+                .thenByDescending { it.exported }
+                .thenBy { it.className },
+        )
     }
 
     // ---- on-disk snapshot, so the list can be shown instantly on a cold start ----

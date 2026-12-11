@@ -27,7 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.GlacierApp
 import app.glacier.ui.theme.GlacierTheme
 
-private enum class Screen { Home, AddApps, Settings }
+private enum class Screen { Home, AddApps, Settings, EditShortcut }
 
 class MainActivity : ComponentActivity() {
 
@@ -81,9 +81,18 @@ class MainActivity : ComponentActivity() {
                                 screen = Screen.AddApps
                             },
                             onSettings = { screen = Screen.Settings },
+                            onNewShortcut = {
+                                vm.startNewShortcut()
+                                screen = Screen.EditShortcut
+                            },
+                            onEditShortcut = { id ->
+                                vm.startEditShortcut(id)
+                                screen = Screen.EditShortcut
+                            },
                         )
                         Screen.AddApps -> AddAppsScreen(vm, addTarget, onBack = { screen = Screen.Home })
                         Screen.Settings -> SettingsScreen(vm, snackbar, onBack = { screen = Screen.Home })
+                        Screen.EditShortcut -> ShortcutEditScreen(vm, onBack = { screen = Screen.Home })
                     }
                 }
             }

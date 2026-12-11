@@ -63,8 +63,15 @@ class FreezeStore(context: Context) {
     private val _selectedTab = MutableStateFlow(prefs.getString(KEY_SELECTED, null) ?: _tabs.value.first().id)
     val selectedTab: StateFlow<String> = _selectedTab.asStateFlow()
 
-    /** All packages across every tab, in tab order, without duplicates. */
-    fun allListedPackages(): List<String> = _tabs.value.flatMap { it.packages }.distinct()
+    private val _shortcuts = MutableStateFlow(ShortcutJson.read(prefs.getString(KEY_SHORTCUTS, null)))
+    val shortcuts: StateFlow<List<GlacierShortcut>> = _shortcuts.asStateFlow()
+
+    /**
+     * All packages Glacier manages, without duplicates: every tab (in tab order), then the apps
+     * shortcuts unfreeze, so "freeze all" and the notification cover those too.
+     */
+    fun allListedPackages(): List<String> =
+        (_tabs.value.flatMap { it.packages } + _shortcuts.value.flatMap { it.unfreeze }).distinct()
 
     // ---- tabs ----
 
@@ -108,6 +115,14 @@ class FreezeStore(context: Context) {
         }
     }
 
+    /** Moves tab [id] by [delta] positions (negative = up). */
+    fun moveTab(id: String, delta: Int) = updateTabs { list ->
+        val from = list.indexOfFirst { it.id == id }
+        if (from < 0) return@updateTabs list
+        val to = (from + delta).coerceIn(0, list.size - 1)
+        list.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
     fun removeFromTab(id: String, pkg: String) = updateTabs { list ->
         list.map { if (it.id == id) it.copy(packages = it.packages - pkg) else it }
     }
@@ -125,6 +140,29 @@ class FreezeStore(context: Context) {
     private fun updateTabs(transform: (List<FreezeTab>) -> List<FreezeTab>) {
         _tabs.update(transform)
         writeTabs(_tabs.value)
+    }
+
+    // ---- shortcuts ----
+
+    fun shortcut(id: String): GlacierShortcut? = _shortcuts.value.firstOrNull { it.id == id }
+
+    /** Adds [shortcut], or replaces the one with the same id. */
+    fun saveShortcut(shortcut: GlacierShortcut) = updateShortcuts { list ->
+        if (list.any { it.id == shortcut.id }) list.map { if (it.id == shortcut.id) shortcut else it }
+        else list + shortcut
+    }
+
+    fun deleteShortcut(id: String) = updateShortcuts { list -> list.filterNot { it.id == id } }
+
+    /** Reorders shortcuts to follow [ids]; ones not listed keep their place at the end. */
+    fun setShortcutOrder(ids: List<String>) = updateShortcuts { list ->
+        val byId = list.associateBy { it.id }
+        ids.mapNotNull { byId[it] } + list.filterNot { it.id in ids }
+    }
+
+    private fun updateShortcuts(transform: (List<GlacierShortcut>) -> List<GlacierShortcut>) {
+        _shortcuts.update(transform)
+        prefs.edit { putString(KEY_SHORTCUTS, ShortcutJson.write(_shortcuts.value)) }
     }
 
     // ---- settings ----
@@ -215,6 +253,7 @@ class FreezeStore(context: Context) {
 
     private companion object {
         const val KEY_TABS = "tabs"
+        const val KEY_SHORTCUTS = "shortcuts"
         const val KEY_SELECTED = "selected_tab"
         const val KEY_MODE = "freeze_mode"
         const val KEY_ICON_PACK = "icon_pack"

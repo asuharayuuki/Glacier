@@ -16,9 +16,15 @@ object RootShell {
     /** Must be called off the main thread. */
     fun run(vararg commands: String, timeoutSeconds: Long = 60): Result = run(commands.toList(), timeoutSeconds)
 
-    fun run(commands: List<String>, timeoutSeconds: Long = 60): Result {
+    fun run(commands: List<String>, timeoutSeconds: Long = 60): Result = exec("su", commands, timeoutSeconds)
+
+    /** Runs commands in a normal (non-root) shell. Must be called off the main thread. */
+    fun runUnprivileged(commands: List<String>, timeoutSeconds: Long = 60): Result =
+        exec("sh", commands, timeoutSeconds)
+
+    private fun exec(shell: String, commands: List<String>, timeoutSeconds: Long): Result {
         val process = try {
-            ProcessBuilder("su").start()
+            ProcessBuilder(shell).start()
         } catch (e: Exception) {
             return Result(-1, "", e.message ?: "su not found")
         }

@@ -27,6 +27,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Opened by pinned home-screen shortcuts; the launcher starts it on Glacier's behalf. -->
+        <activity
+            android:name=".shortcut.ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Glacier.Invisible" />
+
         <receiver
             android:name=".notify.NotificationActionReceiver"
             android:exported="false" />

@@ -15,11 +15,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 
 sealed interface OpResult {
-    data class Success(val packages: List<String>) : OpResult {
+    /** [toast]: text to show as a toast (e.g. a shell command's output). */
+    data class Success(val packages: List<String>, val toast: String? = null) : OpResult {
         val count: Int get() = packages.size
     }
     data object NothingToDo : OpResult
-    data class Failure(val message: String) : OpResult
+    /** [asToast]: show [message] as a toast instead of on the screen's snackbar. */
+    data class Failure(val message: String, val asToast: Boolean = false) : OpResult
 }
 
 /** Freezes / unfreezes / launches apps through root `pm` commands. */
