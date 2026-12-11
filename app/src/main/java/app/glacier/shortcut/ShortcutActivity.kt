@@ -47,8 +47,8 @@ class ShortcutActivity : ComponentActivity() {
             }
             if (toast != null) Toast.makeText(app, toast, Toast.LENGTH_LONG).show()
             finish()
-            // The shortcut ran: its name may come from a command whose output changed.
-            if (shortcutId != null && app.store.shortcut(shortcutId)?.labelCommand != null) {
+            // The shortcut ran: its name or disable condition may come from a command whose result changed.
+            if (shortcutId != null && app.store.shortcut(shortcutId)?.hasChecks == true) {
                 app.beginWork()
                 app.scope.launch {
                     try {

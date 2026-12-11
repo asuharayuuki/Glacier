@@ -69,7 +69,10 @@ sealed interface IconSpec {
     data class Pack(val pack: String, val drawable: String) : IconSpec
 }
 
-/** A shell command whose output is shown as a shortcut's name. */
+/**
+ * A shell command that checks a shortcut: its output as the name ([GlacierShortcut.labelCommand])
+ * or its exit code as the disable condition ([GlacierShortcut.disabledWhen]).
+ */
 data class LabelCommand(val command: String = "", val root: Boolean = true)
 
 /**
@@ -84,7 +87,13 @@ data class GlacierShortcut(
     val action: ShortcutAction = ShortcutAction.None,
     /** When set, the name shown is this command's output ([name] when it prints nothing). */
     val labelCommand: LabelCommand? = null,
+    /** When set, exit code 0 disables the shortcut in the app (greyed out, cannot be tapped), as in Honoka. */
+    val disabledWhen: LabelCommand? = null,
 ) {
+    /** Has a command that runs on opening the app, after running and on pull-to-refresh. */
+    val hasChecks: Boolean
+        get() = labelCommand?.command?.isNotBlank() == true || disabledWhen?.command?.isNotBlank() == true
+
     /** The app whose icon [IconSpec.Auto] shows. */
     val iconPackage: String?
         get() = when (val a = action) {
@@ -167,7 +176,8 @@ internal object ShortcutJson {
         .put("unfreeze", JSONArray(s.unfreeze))
         .put("action", actionJson(s.action))
         .apply {
-            s.labelCommand?.let { put("label_command", JSONObject().put("command", it.command).put("root", it.root)) }
+            s.labelCommand?.let { put("label_command", commandJson(it)) }
+            s.disabledWhen?.let { put("disabled_when", commandJson(it)) }
         }
 
     private fun fromJson(o: JSONObject) = GlacierShortcut(
@@ -176,10 +186,13 @@ internal object ShortcutJson {
         icon = o.optJSONObject("icon")?.let(::iconFrom) ?: IconSpec.Auto,
         unfreeze = o.optJSONArray("unfreeze")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         action = o.optJSONObject("action")?.let(::actionFrom) ?: ShortcutAction.None,
-        labelCommand = o.optJSONObject("label_command")?.let {
-            LabelCommand(it.optString("command"), it.optBoolean("root", true))
-        },
+        labelCommand = o.optJSONObject("label_command")?.let(::commandFrom),
+        disabledWhen = o.optJSONObject("disabled_when")?.let(::commandFrom),
     )
+
+    private fun commandJson(c: LabelCommand) = JSONObject().put("command", c.command).put("root", c.root)
+
+    private fun commandFrom(o: JSONObject) = LabelCommand(o.optString("command"), o.optBoolean("root", true))
 
     private fun iconJson(i: IconSpec) = when (i) {
         IconSpec.Auto -> JSONObject().put("type", "auto")

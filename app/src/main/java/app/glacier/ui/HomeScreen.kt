@@ -89,6 +89,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.Placeholder
@@ -134,6 +141,7 @@ fun HomeScreen(
     val tabs by vm.tabs.collectAsStateWithLifecycle()
     val shortcuts by vm.shortcuts.collectAsStateWithLifecycle()
     val labels by vm.labels.collectAsStateWithLifecycle()
+    val disabledShortcuts by vm.disabledShortcuts.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -283,6 +291,7 @@ fun HomeScreen(
                     sections = sections,
                     onItemClick = { key ->
                         if (!busy) {
+                            // A disabled shortcut ignores taps (runShortcut checks again); long press still opens its menu.
                             if (key.startsWith(SC)) vm.runShortcut(key.removePrefix(SC)) else vm.launch(key)
                         }
                     },
@@ -303,6 +312,7 @@ fun HomeScreen(
                 ) { key, dragging ->
                     if (key.startsWith(SC)) {
                         val shortcut = shortcutById[key.removePrefix(SC)] ?: return@SectionedReorderableGrid
+                        val disabled = vm.isShortcutDisabled(shortcut, disabledShortcuts)
                         GridTile(
                             label = vm.shortcutName(shortcut, labels),
                             iconSize = settings.iconSize.dp,
@@ -310,12 +320,14 @@ fun HomeScreen(
                             rowSpacing = settings.rowSpacing.dp,
                             dragging = dragging,
                             frozenMark = false,
+                            enabled = !disabled,
                         ) { size ->
                             ShortcutIconImage(shortcut.icon, shortcut.iconPackage, settings.iconPack, size)
                         }
                         ShortcutMenu(
                             title = vm.shortcutName(shortcut, labels),
                             expanded = menuKey == key,
+                            canRun = !disabled,
                             onDismiss = { menuKey = null },
                             onRun = { vm.runShortcut(shortcut.id) },
                             onEdit = { onEditShortcut(shortcut.id) },
@@ -587,6 +599,8 @@ private fun GridTile(
     rowSpacing: Dp,
     dragging: Boolean,
     frozenMark: Boolean,
+    /** False: greyed out (a shortcut whose disable condition holds). */
+    enabled: Boolean = true,
     icon: @Composable (size: Dp) -> Unit,
 ) {
     BoxWithConstraints(
@@ -608,7 +622,10 @@ private fun GridTile(
     ) {
         // Never wider than the cell, so a large icon still fits with many columns.
         val size = minOf(iconSize, maxWidth)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = if (enabled) Modifier else Modifier.disabledLook(),
+        ) {
             icon(size)
             Spacer(Modifier.height(6.dp))
             val lines = if (twoLineLabel) 2 else 1
@@ -638,6 +655,19 @@ private fun GridTile(
                 )
             }
         }
+    }
+}
+
+/** Draws the content in greyscale at the Material disabled opacity. */
+private fun Modifier.disabledLook(): Modifier = drawWithContent {
+    val paint = Paint().apply {
+        colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        alpha = 0.38f
+    }
+    drawIntoCanvas { canvas ->
+        canvas.saveLayer(Rect(Offset.Zero, size), paint)
+        drawContent()
+        canvas.restore()
     }
 }
 
@@ -710,6 +740,8 @@ private fun AppMenu(
 private fun ShortcutMenu(
     title: String,
     expanded: Boolean,
+    /** False while its disable condition holds. */
+    canRun: Boolean,
     onDismiss: () -> Unit,
     onRun: () -> Unit,
     onEdit: () -> Unit,
@@ -722,6 +754,7 @@ private fun ShortcutMenu(
             text = { Text("実行") },
             leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
             onClick = { onDismiss(); onRun() },
+            enabled = canRun,
         )
         DropdownMenuItem(
             text = { Text("編集") },

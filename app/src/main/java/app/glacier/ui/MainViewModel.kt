@@ -50,6 +50,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shortcuts: StateFlow<List<GlacierShortcut>> = store.shortcuts
     /** Outputs of shortcuts' label commands; see [shortcutName]. */
     val labels: StateFlow<Map<String, String>> = app.labels.labels
+    /** Ids of shortcuts whose disable condition last exited with 0. */
+    val disabledShortcuts: StateFlow<Set<String>> = app.labels.disabled
 
     private val _apps = MutableStateFlow<Map<String, AppEntry>>(emptyMap())
     val apps: StateFlow<Map<String, AppEntry>> = _apps.asStateFlow()
@@ -197,9 +199,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runShortcut(id: String) {
         val shortcut = store.shortcut(id) ?: return
+        // Its disable condition held at the last check: it cannot be run from the app.
+        if (app.labels.isDisabled(shortcut)) return
         val run = runOp(shortcut.unfreeze, showSuccess = false) { ShortcutRunner.run(app, shortcut) }
-        // Its name may show a command's output that the run just changed.
-        if (shortcut.labelCommand != null) viewModelScope.launch { run.join(); app.labels.refresh(listOf(id)) }
+        // Its name or disable condition may depend on what the run just changed.
+        if (shortcut.hasChecks) viewModelScope.launch { run.join(); app.labels.refresh(listOf(id)) }
     }
 
     /** Re-runs the label commands of [ids] (all when null) in the background. */
@@ -213,6 +217,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Runs a label command once, for the editor's preview. */
     suspend fun testLabelCommand(command: LabelCommand): String = app.labels.test(command)
+
+    /** True when [shortcut]'s disable condition held at the last check. */
+    fun isShortcutDisabled(shortcut: GlacierShortcut, disabled: Set<String>): Boolean =
+        app.labels.isDisabled(shortcut, disabled)
+
+    /** Runs a disable condition once, for the editor's preview. */
+    suspend fun testDisableCommand(command: LabelCommand): String = app.labels.testDisabled(command)
 
     /** The shortcut being edited (a copy; saved with [saveDraft]). Kept here so it survives rotation. */
     private val _draft = MutableStateFlow<GlacierShortcut?>(null)
@@ -234,6 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val saved = d.copy(
             name = d.name.trim().ifEmpty { defaultName(d) },
             labelCommand = d.labelCommand?.takeIf { it.command.isNotBlank() },
+            disabledWhen = d.disabledWhen?.takeIf { it.command.isNotBlank() },
         )
         store.saveShortcut(saved)
         _draft.value = null
@@ -241,7 +253,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val icon = withContext(Dispatchers.IO) { shortcutIcon(saved) }
             LauncherShortcuts.update(app, saved, icon, app.labels.displayName(saved))
-            if (saved.labelCommand != null) app.labels.refresh(listOf(saved.id))
+            if (saved.hasChecks) app.labels.refresh(listOf(saved.id))
         }
         return null
     }

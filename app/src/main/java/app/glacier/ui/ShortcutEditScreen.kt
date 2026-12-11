@@ -165,6 +165,7 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                 )
             }
             LabelCommandEditor(vm, d.id, d.labelCommand) { lc -> update { it.copy(labelCommand = lc) } }
+            DisableCommandEditor(vm, d.id, d.disabledWhen) { c -> update { it.copy(disabledWhen = c) } }
 
             Step("1. 解凍するアプリ", "実行する前に解凍します。ここのアプリは「すべて凍結」の対象にもなります。")
             d.unfreeze.forEach { pkg ->
@@ -414,6 +415,52 @@ private fun LabelCommandEditor(
     shortcutId: String,
     value: LabelCommand?,
     onChange: (LabelCommand?) -> Unit,
+) = CommandOption(
+    shortcutId = shortcutId,
+    value = value,
+    onChange = onChange,
+    title = "名前にコマンドの出力を使う",
+    summary = "シェルコマンドの出力を名前として表示します。出力がないときは上の名前を使います",
+    fieldLabel = "名前に使うコマンド",
+    placeholder = "例: settings get global airplane_mode_on",
+    resultPrefix = "出力: ",
+    hint = "アプリを開いたとき、このショートカットを実行し終わったとき、下に引っ張って更新したときに、バックグラウンドで実行して名前を更新します。",
+    test = vm::testLabelCommand,
+)
+
+/** Optional disable condition, as in Honoka: exit code 0 greys the shortcut out in the app. */
+@Composable
+private fun DisableCommandEditor(
+    vm: MainViewModel,
+    shortcutId: String,
+    value: LabelCommand?,
+    onChange: (LabelCommand?) -> Unit,
+) = CommandOption(
+    shortcutId = shortcutId,
+    value = value,
+    onChange = onChange,
+    title = "無効にする条件",
+    summary = "シェルコマンドの終了コードが 0 のとき、アプリ内でアイコンをグレー表示にしてタップできなくします",
+    fieldLabel = "条件のコマンド",
+    placeholder = "例: [ \"\$(settings get global airplane_mode_on)\" = 1 ]",
+    resultPrefix = "結果: ",
+    hint = "名前のコマンドと同じく、アプリを開いたとき、このショートカットを実行し終わったとき、下に引っ張って更新したときに、バックグラウンドで実行して状態を更新します。ホーム画面に追加したショートカットからは、条件に関係なく実行できます。",
+    test = vm::testDisableCommand,
+)
+
+/** A switch that reveals a shell command, its root switch and a test run. */
+@Composable
+private fun CommandOption(
+    shortcutId: String,
+    value: LabelCommand?,
+    onChange: (LabelCommand?) -> Unit,
+    title: String,
+    summary: String,
+    fieldLabel: String,
+    placeholder: String,
+    resultPrefix: String,
+    hint: String,
+    test: suspend (LabelCommand) -> String,
 ) {
     // What was typed stays when the switch is turned off and on again.
     var last by remember(shortcutId) { mutableStateOf(value ?: LabelCommand()) }
@@ -422,20 +469,20 @@ private fun LabelCommandEditor(
     val scope = rememberCoroutineScope()
     ListItem(
         modifier = Modifier.clickable { onChange(if (value == null) last else null) },
-        headlineContent = { Text("名前にコマンドの出力を使う") },
-        supportingContent = { Text("シェルコマンドの出力を名前として表示します。出力がないときは上の名前を使います") },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(summary) },
         trailingContent = {
             Switch(checked = value != null, onCheckedChange = { onChange(if (it) last else null) })
         },
     )
     if (value == null) return
-    val set = { lc: LabelCommand -> last = lc; onChange(lc) }
+    val set = { c: LabelCommand -> last = c; onChange(c) }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = value.command,
             onValueChange = { set(value.copy(command = it)) },
-            label = { Text("名前に使うコマンド") },
-            placeholder = { Text("例: settings get global airplane_mode_on") },
+            label = { Text(fieldLabel) },
+            placeholder = { Text(placeholder) },
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             minLines = 2,
             modifier = Modifier.fillMaxWidth(),
@@ -448,7 +495,7 @@ private fun LabelCommandEditor(
                 onClick = {
                     testing = true
                     scope.launch {
-                        preview = vm.testLabelCommand(value)
+                        preview = test(value)
                         testing = false
                     }
                 },
@@ -459,13 +506,13 @@ private fun LabelCommandEditor(
         }
         preview?.let {
             Text(
-                "出力: $it",
+                resultPrefix + it,
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Hint("アプリを開いたとき、このショートカットを実行し終わったとき、下に引っ張って更新したときに、バックグラウンドで実行して名前を更新します。")
+        Hint(hint)
     }
 }
 
