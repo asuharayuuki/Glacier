@@ -22,13 +22,31 @@ enum class FreezeMode { DISABLE, SUSPEND }
 /** Sort order of the add-apps screen. */
 enum class AppSort { NAME, INSTALL_TIME }
 
+/** Where the home grid shows the frozen (snowflake) mark. */
+enum class BadgePosition { ICON, LABEL }
+
 data class Settings(
     val freezeMode: FreezeMode = FreezeMode.DISABLE,
     val iconPack: String? = null,
     val dynamicColor: Boolean = true,
     val exitInBackground: Boolean = true,
     val addSort: AppSort = AppSort.NAME,
-)
+    /** Icon size on the home grid, in dp. */
+    val iconSize: Int = DEFAULT_ICON_SIZE,
+    /** Number of columns on the home grid. */
+    val gridColumns: Int = DEFAULT_GRID_COLUMNS,
+    val badgePosition: BadgePosition = BadgePosition.ICON,
+    /** Show app names on up to two lines instead of one. */
+    val twoLineLabels: Boolean = false,
+) {
+    companion object {
+        const val DEFAULT_ICON_SIZE = 52
+        val ICON_SIZE_RANGE = 36..72
+        const val ICON_SIZE_STEP = 4
+        const val DEFAULT_GRID_COLUMNS = 4
+        val GRID_COLUMNS_RANGE = 3..6
+    }
+}
 
 /** Persists the freeze tabs and settings in SharedPreferences and exposes them as flows. */
 class FreezeStore(context: Context) {
@@ -120,6 +138,10 @@ class FreezeStore(context: Context) {
             putBoolean(KEY_DYNAMIC, s.dynamicColor)
             putBoolean(KEY_EXIT_BG, s.exitInBackground)
             putString(KEY_ADD_SORT, s.addSort.name)
+            putInt(KEY_ICON_SIZE, s.iconSize)
+            putInt(KEY_GRID_COLUMNS, s.gridColumns)
+            putString(KEY_BADGE_POSITION, s.badgePosition.name)
+            putBoolean(KEY_TWO_LINE_LABELS, s.twoLineLabels)
         }
     }
 
@@ -180,6 +202,13 @@ class FreezeStore(context: Context) {
         exitInBackground = prefs.getBoolean(KEY_EXIT_BG, true),
         addSort = runCatching { AppSort.valueOf(prefs.getString(KEY_ADD_SORT, null)!!) }
             .getOrDefault(AppSort.NAME),
+        iconSize = prefs.getInt(KEY_ICON_SIZE, Settings.DEFAULT_ICON_SIZE)
+            .coerceIn(Settings.ICON_SIZE_RANGE),
+        gridColumns = prefs.getInt(KEY_GRID_COLUMNS, Settings.DEFAULT_GRID_COLUMNS)
+            .coerceIn(Settings.GRID_COLUMNS_RANGE),
+        badgePosition = runCatching { BadgePosition.valueOf(prefs.getString(KEY_BADGE_POSITION, null)!!) }
+            .getOrDefault(BadgePosition.ICON),
+        twoLineLabels = prefs.getBoolean(KEY_TWO_LINE_LABELS, false),
     )
 
     private fun defaultTab() = FreezeTab(UUID.randomUUID().toString(), "デフォルト", emptyList())
@@ -192,6 +221,10 @@ class FreezeStore(context: Context) {
         const val KEY_DYNAMIC = "dynamic_color"
         const val KEY_EXIT_BG = "exit_in_background"
         const val KEY_ADD_SORT = "add_sort"
+        const val KEY_ICON_SIZE = "icon_size"
+        const val KEY_GRID_COLUMNS = "grid_columns"
+        const val KEY_BADGE_POSITION = "badge_position"
+        const val KEY_TWO_LINE_LABELS = "two_line_labels"
         const val KEY_FROZEN_BY_APP = "frozen_by_app"
     }
 }

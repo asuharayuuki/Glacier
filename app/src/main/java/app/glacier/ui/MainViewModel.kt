@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import app.glacier.GlacierApp
 import app.glacier.data.AppEntry
 import app.glacier.data.AppSort
+import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
 import app.glacier.data.FreezeTab
 import app.glacier.data.Settings
@@ -232,6 +233,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDynamicColor(on: Boolean) = store.updateSettings { it.copy(dynamicColor = on) }
     fun setExitInBackground(on: Boolean) = store.updateSettings { it.copy(exitInBackground = on) }
     fun setAddSort(sort: AppSort) = store.updateSettings { it.copy(addSort = sort) }
+    fun setIconSize(dp: Int) =
+        store.updateSettings { it.copy(iconSize = dp.coerceIn(Settings.ICON_SIZE_RANGE)) }
+    fun setGridColumns(n: Int) =
+        store.updateSettings { it.copy(gridColumns = n.coerceIn(Settings.GRID_COLUMNS_RANGE)) }
+    fun setBadgePosition(pos: BadgePosition) = store.updateSettings { it.copy(badgePosition = pos) }
+    fun setTwoLineLabels(on: Boolean) = store.updateSettings { it.copy(twoLineLabels = on) }
 
     fun setIconPack(pkg: String?) = viewModelScope.launch {
         withContext(Dispatchers.IO) { IconLoader.clear(app) }

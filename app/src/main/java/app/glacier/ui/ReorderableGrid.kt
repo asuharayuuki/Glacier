@@ -102,7 +102,7 @@ private class GridDragState(val grid: LazyGridState) {
 }
 
 /**
- * A 4-column grid of packages. Tap opens, long-press then drag reorders,
+ * A grid of packages with [columns] columns. Tap opens, long-press then drag reorders,
  * long-press without moving calls [onItemLongPress].
  */
 @Composable
@@ -113,6 +113,7 @@ fun ReorderableAppGrid(
     onItemLongPress: (String) -> Unit,
     onDraggingChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
+    columns: Int = 4,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     itemContent: @Composable (pkg: String, dragging: Boolean) -> Unit,
 ) {
@@ -158,7 +159,7 @@ fun ReorderableAppGrid(
 
     val shown = state.override ?: items
     LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         contentPadding = contentPadding,
         modifier = modifier,

@@ -11,11 +11,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.GppBad
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -30,6 +33,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -38,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,9 +53,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
+import app.glacier.data.Settings
+import kotlin.math.roundToInt
 
-private enum class SettingsDialog { Mode, IconPack, UnfreezeAll }
+private enum class SettingsDialog { Mode, IconPack, UnfreezeAll, BadgePosition }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -141,6 +149,37 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                         onChange = vm::setDynamicColor,
                     )
                 }
+                SliderItem(
+                    icon = Icons.Outlined.PhotoSizeSelectLarge,
+                    title = "アイコンのサイズ",
+                    value = settings.iconSize,
+                    range = Settings.ICON_SIZE_RANGE,
+                    step = Settings.ICON_SIZE_STEP,
+                    label = { if (it == Settings.DEFAULT_ICON_SIZE) "$it dp（標準）" else "$it dp" },
+                    onChange = vm::setIconSize,
+                )
+                SliderItem(
+                    icon = Icons.Outlined.GridView,
+                    title = "1列あたりの個数",
+                    value = settings.gridColumns,
+                    range = Settings.GRID_COLUMNS_RANGE,
+                    step = 1,
+                    label = { if (it == Settings.DEFAULT_GRID_COLUMNS) "横に $it 個（標準）" else "横に $it 個" },
+                    onChange = vm::setGridColumns,
+                )
+                ListItem(
+                    modifier = Modifier.clickable { dialog = SettingsDialog.BadgePosition },
+                    leadingContent = { Icon(Icons.Filled.AcUnit, null) },
+                    headlineContent = { Text("凍結マークの位置") },
+                    supportingContent = { Text(badgeLabel(settings.badgePosition)) },
+                )
+                SwitchItem(
+                    icon = Icons.AutoMirrored.Outlined.WrapText,
+                    title = "アプリ名を2行で表示",
+                    summary = "長いアプリ名を省略せず、2行まで表示します",
+                    checked = settings.twoLineLabels,
+                    onChange = vm::setTwoLineLabels,
+                )
 
                 SectionHeader("動作")
                 SwitchItem(
@@ -178,6 +217,13 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
             onDismiss = { dialog = null },
             footer = if (packs.isEmpty()) "対応するアイコンパック（ADW / Nova 形式）がインストールされていません" else null,
         )
+        SettingsDialog.BadgePosition -> ChoiceDialog(
+            title = "凍結マークの位置",
+            options = BadgePosition.entries.map { it to badgeLabel(it) },
+            selected = settings.badgePosition,
+            onSelect = { vm.setBadgePosition(it); dialog = null },
+            onDismiss = { dialog = null },
+        )
         SettingsDialog.UnfreezeAll -> AlertDialog(
             onDismissRequest = { dialog = null },
             icon = { Icon(Icons.Outlined.LockOpen, null) },
@@ -195,6 +241,11 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
 private fun modeLabel(mode: FreezeMode) = when (mode) {
     FreezeMode.DISABLE -> "無効化（pm disable-user）: ランチャーから消え、完全に停止します"
     FreezeMode.SUSPEND -> "一時停止（pm suspend）: アイコンは残り、起動できなくなります"
+}
+
+private fun badgeLabel(pos: BadgePosition) = when (pos) {
+    BadgePosition.ICON -> "アイコンの右下"
+    BadgePosition.LABEL -> "アプリ名の左側"
 }
 
 @Composable
@@ -224,6 +275,37 @@ private fun SwitchItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(summary) },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+    )
+}
+
+/** A setting chosen with a stepped slider; saved when the finger is lifted. */
+@Composable
+private fun SliderItem(
+    icon: ImageVector,
+    title: String,
+    value: Int,
+    range: IntRange,
+    step: Int,
+    label: (Int) -> String,
+    onChange: (Int) -> Unit,
+) {
+    var current by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    val shown = current.roundToInt()
+    ListItem(
+        leadingContent = { Icon(icon, null) },
+        headlineContent = { Text(title) },
+        supportingContent = {
+            Column {
+                Text(label(shown))
+                Slider(
+                    value = current,
+                    onValueChange = { current = it },
+                    onValueChangeFinished = { if (shown != value) onChange(shown) },
+                    valueRange = range.first.toFloat()..range.last.toFloat(),
+                    steps = (range.last - range.first) / step - 1,
+                )
+            }
+        },
     )
 }
 

@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,12 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
@@ -78,11 +80,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.data.AppEntry
+import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeTab
 
 private sealed interface TabDialog {
@@ -144,14 +152,17 @@ fun HomeScreen(
                 title = { Text("Glacier") },
                 scrollBehavior = scrollBehavior,
                 actions = {
-                    IconButton(onClick = { onAddApps(shownTab.id) }) {
-                        Icon(Icons.Outlined.AddCircleOutline, contentDescription = "アプリを追加")
-                    }
                     Box {
                         IconButton(onClick = { tabMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "タブのメニュー")
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "メニュー")
                         }
                         DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("アプリを追加") },
+                                leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                onClick = { tabMenu = false; onAddApps(shownTab.id) },
+                            )
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("新しいタブ") },
                                 leadingIcon = { Icon(Icons.Outlined.Tab, null) },
@@ -167,10 +178,13 @@ fun HomeScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Delete, null) },
                                 onClick = { tabMenu = false; dialog = TabDialog.Delete(shownTab) },
                             )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("設定") },
+                                leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                                onClick = { tabMenu = false; onSettings() },
+                            )
                         }
-                    }
-                    IconButton(onClick = onSettings) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "設定")
                     }
                 },
             )
@@ -201,11 +215,6 @@ fun HomeScreen(
                         text = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
-                Tab(
-                    selected = false,
-                    onClick = { dialog = TabDialog.Add },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = "タブを追加") },
-                )
             }
             Box(Modifier.fillMaxWidth().height(4.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -238,11 +247,19 @@ fun HomeScreen(
                             onItemClick = { if (!busy) vm.launch(it) },
                             onItemLongPress = { menuPkg = it },
                             onDraggingChange = { reordering = it },
+                            columns = settings.gridColumns,
                             contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 96.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) { pkg, dragging ->
                             val entry = apps[pkg] ?: return@ReorderableAppGrid
-                            AppGridItem(entry, settings.iconPack, dragging)
+                            AppGridItem(
+                                entry = entry,
+                                iconPack = settings.iconPack,
+                                iconSize = settings.iconSize.dp,
+                                badgePosition = settings.badgePosition,
+                                twoLineLabel = settings.twoLineLabels,
+                                dragging = dragging,
+                            )
                             AppMenu(
                                 entry = entry,
                                 expanded = menuPkg == pkg && page == pagerState.currentPage,
@@ -307,8 +324,15 @@ fun HomeScreen(
 }
 
 @Composable
-private fun AppGridItem(entry: AppEntry, iconPack: String?, dragging: Boolean) {
-    Column(
+private fun AppGridItem(
+    entry: AppEntry,
+    iconPack: String?,
+    iconSize: Dp,
+    badgePosition: BadgePosition,
+    twoLineLabel: Boolean,
+    dragging: Boolean,
+) {
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -322,19 +346,58 @@ private fun AppGridItem(entry: AppEntry, iconPack: String?, dragging: Boolean) {
                 },
             )
             .padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        AppIcon(entry.packageName, iconPack, entry.frozen, size = 52.dp)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = entry.label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        // Never wider than the cell, so a large icon still fits with many columns.
+        val size = minOf(iconSize, maxWidth)
+        val markOnLabel = entry.frozen && badgePosition == BadgePosition.LABEL
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AppIcon(entry.packageName, iconPack, entry.frozen && !markOnLabel, size = size)
+            Spacer(Modifier.height(6.dp))
+            val lines = if (twoLineLabel) 2 else 1
+            if (markOnLabel) {
+                // The snowflake is inline text content, so it stays left of the name on either line count.
+                Text(
+                    text = buildAnnotatedString {
+                        appendInlineContent(FROZEN_MARK, "❄")
+                        append('\u00A0')
+                        append(entry.label)
+                    },
+                    inlineContent = frozenMarkContent,
+                    style = MaterialTheme.typography.labelMedium,
+                    minLines = lines,
+                    maxLines = lines,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                Text(
+                    text = entry.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    minLines = lines,
+                    maxLines = lines,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
+
+private const val FROZEN_MARK = "frozen"
+
+private val frozenMarkContent = mapOf(
+    FROZEN_MARK to InlineTextContent(
+        Placeholder(width = 1.1.em, height = 1.1.em, placeholderVerticalAlign = PlaceholderVerticalAlign.Center),
+    ) {
+        Icon(
+            Icons.Filled.AcUnit,
+            contentDescription = "凍結中",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxSize(),
+        )
+    },
+)
 
 @Composable
 private fun AppMenu(
