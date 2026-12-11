@@ -10,6 +10,9 @@ import app.glacier.data.AppRepository
 import app.glacier.data.FreezeStore
 import app.glacier.freeze.FreezeManager
 import app.glacier.notify.FreezeNotifier
+import app.glacier.shortcut.ShortcutLabels
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
 
 class GlacierApp : Application() {
 
@@ -19,6 +22,11 @@ class GlacierApp : Application() {
         private set
     lateinit var freezer: FreezeManager
         private set
+    lateinit var labels: ShortcutLabels
+        private set
+
+    /** For work that outlives a screen (e.g. after a pinned shortcut's activity closed). */
+    val scope: CoroutineScope = MainScope()
 
     private val handler = Handler(Looper.getMainLooper())
     private var startedActivities = 0
@@ -29,6 +37,7 @@ class GlacierApp : Application() {
         store = FreezeStore(this)
         apps = AppRepository(this)
         freezer = FreezeManager(this, store, apps)
+        labels = ShortcutLabels(this, store)
         FreezeNotifier.createChannel(this)
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {

@@ -69,6 +69,9 @@ sealed interface IconSpec {
     data class Pack(val pack: String, val drawable: String) : IconSpec
 }
 
+/** A shell command whose output is shown as a shortcut's name. */
+data class LabelCommand(val command: String = "", val root: Boolean = true)
+
 /**
  * A user-defined shortcut: unfreezes [unfreeze], then performs [action].
  * Shown on the home grid and can be pinned to the launcher.
@@ -79,6 +82,8 @@ data class GlacierShortcut(
     val icon: IconSpec = IconSpec.Auto,
     val unfreeze: List<String> = emptyList(),
     val action: ShortcutAction = ShortcutAction.None,
+    /** When set, the name shown is this command's output ([name] when it prints nothing). */
+    val labelCommand: LabelCommand? = null,
 ) {
     /** The app whose icon [IconSpec.Auto] shows. */
     val iconPackage: String?
@@ -143,17 +148,17 @@ fun ShortcutAction.toIntent(): Intent? {
 
 internal object ShortcutJson {
 
-    fun write(list: List<GlacierShortcut>): String = JSONArray().apply {
-        list.forEach { put(toJson(it)) }
-    }.toString()
+    fun write(list: List<GlacierShortcut>): String = toArray(list).toString()
 
     fun read(raw: String?): List<GlacierShortcut> {
         if (raw == null) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { runCatching { fromJson(arr.getJSONObject(it)) }.getOrNull() }
-        }.getOrDefault(emptyList())
+        return runCatching { fromArray(JSONArray(raw)) }.getOrDefault(emptyList())
     }
+
+    fun toArray(list: List<GlacierShortcut>): JSONArray = JSONArray().apply { list.forEach { put(toJson(it)) } }
+
+    fun fromArray(arr: JSONArray): List<GlacierShortcut> =
+        (0 until arr.length()).mapNotNull { runCatching { fromJson(arr.getJSONObject(it)) }.getOrNull() }
 
     private fun toJson(s: GlacierShortcut) = JSONObject()
         .put("id", s.id)
@@ -161,6 +166,9 @@ internal object ShortcutJson {
         .put("icon", iconJson(s.icon))
         .put("unfreeze", JSONArray(s.unfreeze))
         .put("action", actionJson(s.action))
+        .apply {
+            s.labelCommand?.let { put("label_command", JSONObject().put("command", it.command).put("root", it.root)) }
+        }
 
     private fun fromJson(o: JSONObject) = GlacierShortcut(
         id = o.getString("id"),
@@ -168,6 +176,9 @@ internal object ShortcutJson {
         icon = o.optJSONObject("icon")?.let(::iconFrom) ?: IconSpec.Auto,
         unfreeze = o.optJSONArray("unfreeze")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         action = o.optJSONObject("action")?.let(::actionFrom) ?: ShortcutAction.None,
+        labelCommand = o.optJSONObject("label_command")?.let {
+            LabelCommand(it.optString("command"), it.optBoolean("root", true))
+        },
     )
 
     private fun iconJson(i: IconSpec) = when (i) {

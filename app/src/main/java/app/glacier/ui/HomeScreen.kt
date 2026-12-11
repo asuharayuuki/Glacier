@@ -117,6 +117,7 @@ fun HomeScreen(
 ) {
     val tabs by vm.tabs.collectAsStateWithLifecycle()
     val shortcuts by vm.shortcuts.collectAsStateWithLifecycle()
+    val labels by vm.labels.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -129,6 +130,7 @@ fun HomeScreen(
     var menuKey by remember { mutableStateOf<String?>(null) }
     var riskConfirm by remember { mutableStateOf<AppEntry?>(null) }
     var topMenu by remember { mutableStateOf(false) }
+    var manageTabs by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     val tabOf = remember(tabs) { tabs.flatMap { t -> t.packages.map { it to t } }.toMap() }
@@ -174,6 +176,11 @@ fun HomeScreen(
                                 text = { Text("新しいタブ") },
                                 leadingIcon = { Icon(Icons.Outlined.Tab, null) },
                                 onClick = { topMenu = false; dialog = HomeDialog.AddTab },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("タブを編集") },
+                                leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                                onClick = { topMenu = false; manageTabs = true },
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
@@ -222,56 +229,19 @@ fun HomeScreen(
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 96.dp),
                     modifier = Modifier.fillMaxSize(),
                     header = { section, index ->
-                        if (section.key == SHORTCUTS_SECTION) {
-                            SectionHeader("ショートカット", first = index == 0) { close ->
-                                DropdownMenuItem(
-                                    text = { Text("新しいショートカット") },
-                                    leadingIcon = { Icon(Icons.Outlined.Bolt, null) },
-                                    onClick = { close(); onNewShortcut() },
-                                )
-                            }
+                        val title = if (section.key == SHORTCUTS_SECTION) {
+                            "ショートカット"
                         } else {
-                            val tab = tabs.firstOrNull { it.id == section.key } ?: return@SectionedReorderableGrid
-                            val tabIndex = tabs.indexOf(tab)
-                            SectionHeader(tab.name, first = index == 0) { close ->
-                                DropdownMenuItem(
-                                    text = { Text("アプリを追加") },
-                                    leadingIcon = { Icon(Icons.Filled.Add, null) },
-                                    onClick = { close(); onAddApps(tab.id) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("タブ名を変更") },
-                                    leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
-                                    onClick = { close(); dialog = HomeDialog.RenameTab(tab) },
-                                )
-                                if (tabIndex > 0) {
-                                    DropdownMenuItem(
-                                        text = { Text("上へ移動") },
-                                        leadingIcon = { Icon(Icons.Outlined.ArrowUpward, null) },
-                                        onClick = { close(); vm.moveTab(tab.id, -1) },
-                                    )
-                                }
-                                if (tabIndex < tabs.size - 1) {
-                                    DropdownMenuItem(
-                                        text = { Text("下へ移動") },
-                                        leadingIcon = { Icon(Icons.Outlined.ArrowDownward, null) },
-                                        onClick = { close(); vm.moveTab(tab.id, 1) },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text("タブを削除") },
-                                    leadingIcon = { Icon(Icons.Outlined.Delete, null) },
-                                    onClick = { close(); dialog = HomeDialog.DeleteTab(tab) },
-                                )
-                            }
+                            tabs.firstOrNull { it.id == section.key }?.name.orEmpty()
                         }
+                        SectionHeader(title, first = index == 0)
                     },
                     empty = { section -> EmptySection(onAddApps = { onAddApps(section.key) }) },
                 ) { key, dragging ->
                     if (key.startsWith(SC)) {
                         val shortcut = shortcutById[key.removePrefix(SC)] ?: return@SectionedReorderableGrid
                         GridTile(
-                            label = shortcut.name,
+                            label = vm.shortcutName(shortcut, labels),
                             iconSize = settings.iconSize.dp,
                             twoLineLabel = settings.twoLineLabels,
                             dragging = dragging,
@@ -280,7 +250,7 @@ fun HomeScreen(
                             ShortcutIconImage(shortcut.icon, shortcut.iconPackage, settings.iconPack, size)
                         }
                         ShortcutMenu(
-                            shortcut = shortcut,
+                            title = vm.shortcutName(shortcut, labels),
                             expanded = menuKey == key,
                             onDismiss = { menuKey = null },
                             onRun = { vm.runShortcut(shortcut.id) },
@@ -335,6 +305,16 @@ fun HomeScreen(
         )
     }
 
+    if (manageTabs) {
+        ManageTabsDialog(
+            tabs = tabs,
+            onMove = { tab, delta -> vm.moveTab(tab.id, delta) },
+            onRename = { dialog = HomeDialog.RenameTab(it) },
+            onDelete = { dialog = HomeDialog.DeleteTab(it) },
+            onDismiss = { manageTabs = false },
+        )
+    }
+
     when (val d = dialog) {
         HomeDialog.AddTab -> NameDialog(
             title = "新しいタブ",
@@ -381,7 +361,7 @@ fun HomeScreen(
             onDismissRequest = { dialog = null },
             icon = { Icon(Icons.Outlined.Delete, null) },
             title = { Text("ショートカットを削除") },
-            text = { Text("「${d.shortcut.name}」を削除しますか？ホーム画面に追加したものも使えなくなります。") },
+            text = { Text("「${vm.shortcutName(d.shortcut, labels)}」を削除しますか？ホーム画面に追加したものも使えなくなります。") },
             confirmButton = {
                 TextButton(onClick = { vm.deleteShortcut(d.shortcut.id); dialog = null }) { Text("削除") }
             },
@@ -391,35 +371,71 @@ fun HomeScreen(
     }
 }
 
-/** Title of a block of the home grid (the shortcuts or a tab), with its menu; a divider separates blocks. */
+/**
+ * Title of a block of the home grid (the shortcuts or a tab): the name on the left,
+ * with the divider line continuing on the same row. Blocks after the first get more room above.
+ */
 @Composable
-private fun SectionHeader(
-    title: String,
-    first: Boolean,
-    menu: @Composable (close: () -> Unit) -> Unit,
+private fun SectionHeader(title: String, first: Boolean) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 8.dp, top = if (first) 12.dp else 32.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(12.dp))
+        HorizontalDivider(Modifier.weight(1f))
+    }
+}
+
+/** Rename, reorder and delete tabs (all from the top-right menu). */
+@Composable
+private fun ManageTabsDialog(
+    tabs: List<FreezeTab>,
+    onMove: (FreezeTab, Int) -> Unit,
+    onRename: (FreezeTab) -> Unit,
+    onDelete: (FreezeTab) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        if (!first) HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Box {
-                IconButton(onClick = { open = true }) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "「$title」のメニュー")
-                }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    menu { open = false }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("タブを編集") },
+        text = {
+            LazyColumn {
+                items(tabs, key = { it.id }) { t ->
+                    val index = tabs.indexOf(t)
+                    Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            t.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { onMove(t, -1) }, enabled = index > 0) {
+                            Icon(Icons.Outlined.ArrowUpward, contentDescription = "上へ移動")
+                        }
+                        IconButton(onClick = { onMove(t, 1) }, enabled = index < tabs.size - 1) {
+                            Icon(Icons.Outlined.ArrowDownward, contentDescription = "下へ移動")
+                        }
+                        IconButton(onClick = { onRename(t) }) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "名前を変更")
+                        }
+                        IconButton(onClick = { onDelete(t) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "削除")
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
 }
 
 @Composable
@@ -585,7 +601,7 @@ private fun AppMenu(
 
 @Composable
 private fun ShortcutMenu(
-    shortcut: GlacierShortcut,
+    title: String,
     expanded: Boolean,
     onDismiss: () -> Unit,
     onRun: () -> Unit,
@@ -594,7 +610,7 @@ private fun ShortcutMenu(
     onDelete: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        MenuTitle(shortcut.name)
+        MenuTitle(title)
         DropdownMenuItem(
             text = { Text("実行") },
             leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },

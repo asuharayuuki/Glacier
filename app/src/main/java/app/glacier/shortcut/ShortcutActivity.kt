@@ -47,6 +47,17 @@ class ShortcutActivity : ComponentActivity() {
             }
             if (toast != null) Toast.makeText(app, toast, Toast.LENGTH_LONG).show()
             finish()
+            // The shortcut ran: its name may come from a command whose output changed.
+            if (shortcutId != null && app.store.shortcut(shortcutId)?.labelCommand != null) {
+                app.beginWork()
+                app.scope.launch {
+                    try {
+                        app.labels.refresh(listOf(shortcutId))
+                    } finally {
+                        app.endWork()
+                    }
+                }
+            }
         }
     }
 

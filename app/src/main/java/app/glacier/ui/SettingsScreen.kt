@@ -2,6 +2,8 @@ package app.glacier.ui
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.GppBad
 import androidx.compose.material.icons.outlined.GridView
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -45,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,9 +58,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.glacier.data.Backup
 import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
 import app.glacier.data.Settings
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class SettingsDialog { Mode, IconPack, UnfreezeAll, BadgePosition }
@@ -74,6 +84,22 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
     }
     BackHandler(onBack = onBack)
+
+    val scope = rememberCoroutineScope()
+    var pendingRestore by remember { mutableStateOf<Backup?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> if (uri != null) vm.exportBackup(uri) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                vm.readBackup(uri).fold(
+                    onSuccess = { pendingRestore = it },
+                    onFailure = { snackbar.showSnackbar("バックアップを読み込めませんでした（${it.message}）") },
+                )
+            }
+        }
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -190,6 +216,25 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                     onChange = vm::setExitInBackground,
                 )
 
+                SectionHeader("バックアップ")
+                ListItem(
+                    modifier = Modifier.clickable {
+                        val date = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                        exportLauncher.launch("glacier-backup-$date.json")
+                    },
+                    leadingContent = { Icon(Icons.Outlined.Backup, null) },
+                    headlineContent = { Text("バックアップ") },
+                    supportingContent = { Text("タブ・ショートカット・設定をファイルに保存します") },
+                )
+                ListItem(
+                    modifier = Modifier.clickable {
+                        importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*"))
+                    },
+                    leadingContent = { Icon(Icons.Outlined.Restore, null) },
+                    headlineContent = { Text("復元") },
+                    supportingContent = { Text("バックアップファイルを読み込み、今のタブ・ショートカット・設定を置き換えます") },
+                )
+
                 SectionHeader("情報")
                 ListItem(
                     leadingContent = { Icon(Icons.Outlined.Info, null) },
@@ -198,6 +243,24 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                 )
             }
         }
+    }
+
+    pendingRestore?.let { backup ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            icon = { Icon(Icons.Outlined.Restore, null) },
+            title = { Text("バックアップから復元") },
+            text = {
+                Text(
+                    "タブ ${backup.tabs.size} 件・ショートカット ${backup.shortcuts.size} 件と設定で、" +
+                        "今の内容を置き換えます。アプリの凍結状態は変わりません。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.restoreBackup(backup); pendingRestore = null }) { Text("復元") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("キャンセル") } },
+        )
     }
 
     when (dialog) {

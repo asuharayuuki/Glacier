@@ -48,6 +48,13 @@ data class Settings(
     }
 }
 
+/** Contents of a backup file: everything [FreezeStore.restore] replaces. */
+data class Backup(
+    val settings: Settings,
+    val tabs: List<FreezeTab>,
+    val shortcuts: List<GlacierShortcut>,
+)
+
 /** Persists the freeze tabs and settings in SharedPreferences and exposes them as flows. */
 class FreezeStore(context: Context) {
 
@@ -199,18 +206,24 @@ class FreezeStore(context: Context) {
 
     private fun readTabs(): List<FreezeTab> {
         val raw = prefs.getString(KEY_TABS, null) ?: return listOf(defaultTab())
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                val pk = o.getJSONArray("packages")
-                FreezeTab(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
-                    packages = (0 until pk.length()).map { pk.getString(it) },
-                )
-            }
-        }.getOrNull()?.ifEmpty { null }?.let(::dedupe) ?: listOf(defaultTab())
+        return runCatching { tabsFrom(JSONArray(raw)) }.getOrNull()?.ifEmpty { null }?.let(::dedupe)
+            ?: listOf(defaultTab())
+    }
+
+    private fun tabsFrom(arr: JSONArray): List<FreezeTab> = (0 until arr.length()).map { i ->
+        val o = arr.getJSONObject(i)
+        val pk = o.getJSONArray("packages")
+        FreezeTab(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            packages = (0 until pk.length()).map { pk.getString(it) },
+        )
+    }
+
+    private fun tabsToJson(tabs: List<FreezeTab>): JSONArray = JSONArray().apply {
+        tabs.forEach { t ->
+            put(JSONObject().put("id", t.id).put("name", t.name).put("packages", JSONArray(t.packages)))
+        }
     }
 
     /** Keeps each package only in the first tab that lists it. */
@@ -220,16 +233,71 @@ class FreezeStore(context: Context) {
     }
 
     private fun writeTabs(tabs: List<FreezeTab>) {
-        val arr = JSONArray()
-        tabs.forEach { t ->
-            arr.put(
-                JSONObject()
-                    .put("id", t.id)
-                    .put("name", t.name)
-                    .put("packages", JSONArray(t.packages)),
-            )
+        prefs.edit { putString(KEY_TABS, tabsToJson(tabs).toString()) }
+    }
+
+    private fun settingsToJson(s: Settings) = JSONObject()
+        .put(KEY_MODE, s.freezeMode.name)
+        .put(KEY_ICON_PACK, s.iconPack ?: JSONObject.NULL)
+        .put(KEY_DYNAMIC, s.dynamicColor)
+        .put(KEY_EXIT_BG, s.exitInBackground)
+        .put(KEY_ADD_SORT, s.addSort.name)
+        .put(KEY_ICON_SIZE, s.iconSize)
+        .put(KEY_GRID_COLUMNS, s.gridColumns)
+        .put(KEY_BADGE_POSITION, s.badgePosition.name)
+        .put(KEY_TWO_LINE_LABELS, s.twoLineLabels)
+
+    /** Settings from a backup; anything missing or unknown keeps its default. */
+    private fun settingsFrom(o: JSONObject): Settings {
+        val d = Settings()
+        return Settings(
+            freezeMode = runCatching { FreezeMode.valueOf(o.getString(KEY_MODE)) }.getOrDefault(d.freezeMode),
+            iconPack = if (o.isNull(KEY_ICON_PACK)) null else o.optString(KEY_ICON_PACK).ifEmpty { null },
+            dynamicColor = o.optBoolean(KEY_DYNAMIC, d.dynamicColor),
+            exitInBackground = o.optBoolean(KEY_EXIT_BG, d.exitInBackground),
+            addSort = runCatching { AppSort.valueOf(o.getString(KEY_ADD_SORT)) }.getOrDefault(d.addSort),
+            iconSize = o.optInt(KEY_ICON_SIZE, d.iconSize).coerceIn(Settings.ICON_SIZE_RANGE),
+            gridColumns = o.optInt(KEY_GRID_COLUMNS, d.gridColumns).coerceIn(Settings.GRID_COLUMNS_RANGE),
+            badgePosition = runCatching { BadgePosition.valueOf(o.getString(KEY_BADGE_POSITION)) }
+                .getOrDefault(d.badgePosition),
+            twoLineLabels = o.optBoolean(KEY_TWO_LINE_LABELS, d.twoLineLabels),
+        )
+    }
+
+    // ---- backup ----
+
+    /** Tabs, shortcuts and settings as a JSON document. */
+    fun exportBackup(): String = JSONObject()
+        .put("format", BACKUP_FORMAT)
+        .put("version", BACKUP_VERSION)
+        .put("settings", settingsToJson(_settings.value))
+        .put("tabs", tabsToJson(_tabs.value))
+        .put("shortcuts", ShortcutJson.toArray(_shortcuts.value))
+        .toString(2)
+
+    /** Parses a backup made by [exportBackup]. Throws [IllegalArgumentException] if it is not one. */
+    fun parseBackup(raw: String): Backup {
+        val o = runCatching { JSONObject(raw) }.getOrNull()
+            ?: throw IllegalArgumentException("JSON として読み込めません")
+        if (o.optString("format") != BACKUP_FORMAT) throw IllegalArgumentException("Glacier のバックアップではありません")
+        if (o.optInt("version") > BACKUP_VERSION) {
+            throw IllegalArgumentException("新しいバージョンの Glacier で作られたバックアップです")
         }
-        prefs.edit { putString(KEY_TABS, arr.toString()) }
+        val tabs = runCatching { tabsFrom(o.getJSONArray("tabs")) }.getOrNull()?.ifEmpty { null }?.let(::dedupe)
+            ?: throw IllegalArgumentException("タブを読み込めません")
+        return Backup(
+            settings = o.optJSONObject("settings")?.let(::settingsFrom) ?: Settings(),
+            tabs = tabs,
+            shortcuts = o.optJSONArray("shortcuts")?.let(ShortcutJson::fromArray) ?: emptyList(),
+        )
+    }
+
+    /** Replaces every tab, shortcut and setting with the backup's. */
+    fun restore(backup: Backup) {
+        updateTabs { backup.tabs }
+        selectTab(backup.tabs.first().id)
+        updateShortcuts { backup.shortcuts }
+        updateSettings { backup.settings }
     }
 
     private fun readSettings() = Settings(
@@ -252,6 +320,8 @@ class FreezeStore(context: Context) {
     private fun defaultTab() = FreezeTab(UUID.randomUUID().toString(), "デフォルト", emptyList())
 
     private companion object {
+        const val BACKUP_FORMAT = "glacier-backup"
+        const val BACKUP_VERSION = 1
         const val KEY_TABS = "tabs"
         const val KEY_SHORTCUTS = "shortcuts"
         const val KEY_SELECTED = "selected_tab"

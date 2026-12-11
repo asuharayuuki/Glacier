@@ -1,12 +1,15 @@
 package app.glacier.ui
 
 import android.app.Application
+import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.glacier.GlacierApp
 import app.glacier.data.ActivityItem
 import app.glacier.data.AppEntry
+import app.glacier.data.Backup
+import app.glacier.data.LabelCommand
 import app.glacier.data.GlacierShortcut
 import app.glacier.data.IconSpec
 import app.glacier.data.AppSort
@@ -45,6 +48,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedTab: StateFlow<String> = store.selectedTab
     val settings: StateFlow<Settings> = store.settings
     val shortcuts: StateFlow<List<GlacierShortcut>> = store.shortcuts
+    /** Outputs of shortcuts' label commands; see [shortcutName]. */
+    val labels: StateFlow<Map<String, String>> = app.labels.labels
 
     private val _apps = MutableStateFlow<Map<String, AppEntry>>(emptyMap())
     val apps: StateFlow<Map<String, AppEntry>> = _apps.asStateFlow()
@@ -109,6 +114,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 3. the full list of installed apps in the background (slow: labels of every app).
      */
     fun refresh() = viewModelScope.launch {
+        // Shortcut names from commands update on their own; the list does not wait for them.
+        refreshLabels()
         if (!cacheApplied) {
             cacheApplied = true
             val cached = withContext(Dispatchers.IO) { app.apps.loadCached() }
@@ -190,8 +197,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runShortcut(id: String) {
         val shortcut = store.shortcut(id) ?: return
-        runOp(shortcut.unfreeze, showSuccess = false) { ShortcutRunner.run(app, shortcut) }
+        val run = runOp(shortcut.unfreeze, showSuccess = false) { ShortcutRunner.run(app, shortcut) }
+        // Its name may show a command's output that the run just changed.
+        if (shortcut.labelCommand != null) viewModelScope.launch { run.join(); app.labels.refresh(listOf(id)) }
     }
+
+    /** Re-runs the label commands of [ids] (all when null) in the background. */
+    private fun refreshLabels(ids: Collection<String>? = null) {
+        viewModelScope.launch { app.labels.refresh(ids) }
+    }
+
+    /** The name shown for [shortcut]: its label command's output when it has one. */
+    fun shortcutName(shortcut: GlacierShortcut, labels: Map<String, String>): String =
+        app.labels.displayName(shortcut, labels)
+
+    /** Runs a label command once, for the editor's preview. */
+    suspend fun testLabelCommand(command: LabelCommand): String = app.labels.test(command)
 
     /** The shortcut being edited (a copy; saved with [saveDraft]). Kept here so it survives rotation. */
     private val _draft = MutableStateFlow<GlacierShortcut?>(null)
@@ -210,13 +231,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveDraft(): String? {
         val d = _draft.value ?: return null
         d.error()?.let { return it }
-        val saved = d.copy(name = d.name.trim().ifEmpty { defaultName(d) })
+        val saved = d.copy(
+            name = d.name.trim().ifEmpty { defaultName(d) },
+            labelCommand = d.labelCommand?.takeIf { it.command.isNotBlank() },
+        )
         store.saveShortcut(saved)
         _draft.value = null
         refreshPackages(saved.unfreeze)
         viewModelScope.launch {
             val icon = withContext(Dispatchers.IO) { shortcutIcon(saved) }
-            LauncherShortcuts.update(app, saved, icon)
+            LauncherShortcuts.update(app, saved, icon, app.labels.displayName(saved))
+            if (saved.labelCommand != null) app.labels.refresh(listOf(saved.id))
         }
         return null
     }
@@ -226,6 +251,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteShortcut(id: String) {
         store.deleteShortcut(id)
         LauncherShortcuts.remove(app, id)
+        app.labels.forget(id)
         if (_draft.value?.id == id) _draft.value = null
     }
 
@@ -241,7 +267,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pinShortcut(id: String) = viewModelScope.launch {
         val s = store.shortcut(id) ?: return@launch
         val icon = withContext(Dispatchers.IO) { shortcutIcon(s) }
-        if (!LauncherShortcuts.pinShortcut(app, s, icon)) _messages.send(PIN_UNSUPPORTED)
+        if (!LauncherShortcuts.pinShortcut(app, s, icon, app.labels.displayName(s))) _messages.send(PIN_UNSUPPORTED)
     }
 
     /** Pins a shortcut that opens [pkg] (unfreezing it first), with a custom name and icon. */
@@ -256,6 +282,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun iconPackDrawables(pack: String): List<String> =
         withContext(Dispatchers.IO) { IconPackManager.drawableNames(app, pack) }
+
+    // ---- backup ----
+
+    fun exportBackup(uri: Uri) = viewModelScope.launch {
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                app.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(store.exportBackup().toByteArray()) }
+            }
+        }
+        _messages.send(
+            result.fold({ "バックアップを保存しました" }, { "バックアップに失敗しました（${it.message}）" }),
+        )
+    }
+
+    /** Reads a backup file; the caller confirms before [restoreBackup]. */
+    suspend fun readBackup(uri: Uri): Result<Backup> = runCatching {
+        withContext(Dispatchers.IO) {
+            val raw = app.contentResolver.openInputStream(uri)!!.use { String(it.readBytes(), Charsets.UTF_8) }
+            store.parseBackup(raw)
+        }
+    }
+
+    fun restoreBackup(backup: Backup) = viewModelScope.launch {
+        val oldIds = store.shortcuts.value.map { it.id }.toSet()
+        val packChanged = backup.settings.iconPack != settings.value.iconPack
+        if (packChanged) withContext(Dispatchers.IO) { IconLoader.clear(app) }
+        store.restore(backup)
+        // Pinned copies: removed shortcuts stop working, the others take the restored name and icon.
+        (oldIds - backup.shortcuts.map { it.id }.toSet()).forEach {
+            LauncherShortcuts.remove(app, it)
+            app.labels.forget(it)
+        }
+        withContext(Dispatchers.IO) {
+            backup.shortcuts.forEach { s -> LauncherShortcuts.update(app, s, shortcutIcon(s), app.labels.displayName(s)) }
+        }
+        refresh()
+        _messages.send("バックアップから復元しました")
+    }
 
     fun unfreezeAll() = runOp(store.allListedPackages() + store.frozenByApp, verb = "解凍") { freezer.unfreezeAll() }
 

@@ -24,9 +24,9 @@ object LauncherShortcuts {
     fun isSupported(context: Context): Boolean = manager(context)?.isRequestPinShortcutSupported == true
 
     /** Asks the launcher to pin a Glacier shortcut. Returns false if the launcher cannot pin. */
-    fun pinShortcut(context: Context, shortcut: GlacierShortcut, icon: Bitmap): Boolean {
+    fun pinShortcut(context: Context, shortcut: GlacierShortcut, icon: Bitmap, label: String): Boolean {
         if (!isSupported(context)) return false
-        return manager(context).requestPinShortcut(shortcutInfo(context, shortcut, icon), null)
+        return manager(context).requestPinShortcut(shortcutInfo(context, shortcut, icon, label), null)
     }
 
     /** Asks the launcher to pin a shortcut that unfreezes (if needed) and opens [pkg]. */
@@ -45,13 +45,13 @@ object LauncherShortcuts {
         return manager(context).requestPinShortcut(info, null)
     }
 
-    /** Brings an already pinned shortcut up to date after it was edited. */
-    fun update(context: Context, shortcut: GlacierShortcut, icon: Bitmap) {
+    /** Brings an already pinned shortcut up to date (after an edit, or a new name from its command). */
+    fun update(context: Context, shortcut: GlacierShortcut, icon: Bitmap, label: String) {
         val m = manager(context) ?: return
         val id = idOf(shortcut.id)
         runCatching {
             if (m.pinnedShortcuts.any { it.id == id }) {
-                m.updateShortcuts(listOf(shortcutInfo(context, shortcut, icon)))
+                m.updateShortcuts(listOf(shortcutInfo(context, shortcut, icon, label)))
             }
         }
     }
@@ -63,8 +63,9 @@ object LauncherShortcuts {
         }
     }
 
-    private fun shortcutInfo(context: Context, shortcut: GlacierShortcut, icon: Bitmap): ShortcutInfo {
-        val label = shortcut.name.ifBlank { "ショートカット" }
+    private fun shortcutInfo(context: Context, shortcut: GlacierShortcut, icon: Bitmap, name: String): ShortcutInfo {
+        // Launcher labels are a single line.
+        val label = name.replace(Regex("\\s+"), " ").trim().ifBlank { "ショートカット" }
         return ShortcutInfo.Builder(context, idOf(shortcut.id))
             .setShortLabel(label)
             .setLongLabel(label)

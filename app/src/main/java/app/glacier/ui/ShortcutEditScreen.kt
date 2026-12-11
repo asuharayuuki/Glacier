@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -69,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.data.ExtraType
 import app.glacier.data.GlacierShortcut
 import app.glacier.data.IntentExtra
+import app.glacier.data.LabelCommand
 import app.glacier.data.ShortcutAction
 import kotlinx.coroutines.launch
 
@@ -162,6 +164,7 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                     namePlaceholder = d.iconPackage?.let { apps[it]?.label },
                 )
             }
+            LabelCommandEditor(vm, d.id, d.labelCommand) { lc -> update { it.copy(labelCommand = lc) } }
 
             Step("1. 解凍するアプリ", "実行する前に解凍します。ここのアプリは「すべて凍結」の対象にもなります。")
             d.unfreeze.forEach { pkg ->
@@ -401,6 +404,68 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { confirmDiscard = false; discard() }) { Text("破棄") } },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("編集を続ける") } },
         )
+    }
+}
+
+/** Optional shell command whose output becomes the shortcut's name. */
+@Composable
+private fun LabelCommandEditor(
+    vm: MainViewModel,
+    shortcutId: String,
+    value: LabelCommand?,
+    onChange: (LabelCommand?) -> Unit,
+) {
+    // What was typed stays when the switch is turned off and on again.
+    var last by remember(shortcutId) { mutableStateOf(value ?: LabelCommand()) }
+    var preview by remember(shortcutId) { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    ListItem(
+        modifier = Modifier.clickable { onChange(if (value == null) last else null) },
+        headlineContent = { Text("名前にコマンドの出力を使う") },
+        supportingContent = { Text("シェルコマンドの出力を名前として表示します。出力がないときは上の名前を使います") },
+        trailingContent = {
+            Switch(checked = value != null, onCheckedChange = { onChange(if (it) last else null) })
+        },
+    )
+    if (value == null) return
+    val set = { lc: LabelCommand -> last = lc; onChange(lc) }
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = value.command,
+            onValueChange = { set(value.copy(command = it)) },
+            label = { Text("名前に使うコマンド") },
+            placeholder = { Text("例: settings get global airplane_mode_on") },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        RootSwitch(checked = value.root, summary = "オフにすると、Glacier の権限で実行します") {
+            set(value.copy(root = it))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                onClick = {
+                    testing = true
+                    scope.launch {
+                        preview = vm.testLabelCommand(value)
+                        testing = false
+                    }
+                },
+                enabled = value.command.isNotBlank() && !testing,
+            ) { Text("テスト実行") }
+            Spacer(Modifier.width(12.dp))
+            if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        }
+        preview?.let {
+            Text(
+                "出力: $it",
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Hint("アプリを開いたとき、このショートカットを実行し終わったとき、下に引っ張って更新したときに、バックグラウンドで実行して名前を更新します。")
     }
 }
 
