@@ -387,6 +387,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.updateSettings { it.copy(gridColumns = n.coerceIn(Settings.GRID_COLUMNS_RANGE)) }
     fun setBadgePosition(pos: BadgePosition) = store.updateSettings { it.copy(badgePosition = pos) }
     fun setTwoLineLabels(on: Boolean) = store.updateSettings { it.copy(twoLineLabels = on) }
+    fun setSectionSpacing(dp: Int) =
+        store.updateSettings { it.copy(sectionSpacing = dp.coerceIn(Settings.SECTION_SPACING_RANGE)) }
 
     fun setIconPack(pkg: String?) = viewModelScope.launch {
         withContext(Dispatchers.IO) { IconLoader.clear(app) }

@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -295,7 +297,7 @@ fun HomeScreen(
                         } else {
                             tabs.firstOrNull { it.id == section.key }?.name.orEmpty()
                         }
-                        SectionHeader(title, first = index == 0)
+                        SectionHeader(title, first = index == 0, spacing = settings.sectionSpacing.dp)
                     },
                     empty = { section -> EmptySection(onAddApps = { onAddApps(section.key) }) },
                 ) { key, dragging ->
@@ -434,14 +436,15 @@ fun HomeScreen(
 
 /**
  * Title of a block of the home grid (the shortcuts or a tab): the name on the left,
- * with the divider line continuing on the same row. Blocks after the first get more room above.
+ * with the divider line continuing on the same row. Blocks after the first get [spacing] above
+ * (a setting).
  */
 @Composable
-private fun SectionHeader(title: String, first: Boolean) {
+private fun SectionHeader(title: String, first: Boolean, spacing: Dp) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 8.dp, top = if (first) 12.dp else 32.dp, bottom = 4.dp),
+            .padding(start = 12.dp, end = 8.dp, top = if (first) 12.dp else spacing, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -475,18 +478,21 @@ private fun SectionChips(
             item.offset + item.size <= layout.viewportEndOffset
         if (!fullyVisible) rowState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
     }
-    LazyRow(
-        state = rowState,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-    ) {
-        itemsIndexed(chips, key = { _, chip -> chip.first }) { _, (key, label) ->
-            FilterChip(
-                selected = key == selected,
-                onClick = { onSelect(key) },
-                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
+    // Chips are 32dp tall; without the 48dp minimum touch height the bar stays compact.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        ) {
+            itemsIndexed(chips, key = { _, chip -> chip.first }) { _, (key, label) ->
+                FilterChip(
+                    selected = key == selected,
+                    onClick = { onSelect(key) },
+                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
         }
     }
 }

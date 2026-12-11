@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.GppBad
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
@@ -205,6 +206,15 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                     summary = "長いアプリ名を省略せず、2行まで表示します",
                     checked = settings.twoLineLabels,
                     onChange = vm::setTwoLineLabels,
+                )
+                SliderItem(
+                    icon = Icons.Outlined.HorizontalRule,
+                    title = "区切り線の上の余白",
+                    value = settings.sectionSpacing,
+                    range = Settings.SECTION_SPACING_RANGE,
+                    step = Settings.SECTION_SPACING_STEP,
+                    label = { if (it == Settings.DEFAULT_SECTION_SPACING) "$it dp（標準）" else "$it dp" },
+                    onChange = vm::setSectionSpacing,
                 )
 
                 SectionHeader("動作")

@@ -38,6 +38,8 @@ data class Settings(
     val badgePosition: BadgePosition = BadgePosition.ICON,
     /** Show app names on up to two lines instead of one. */
     val twoLineLabels: Boolean = false,
+    /** Space above each section divider on the home grid, in dp. */
+    val sectionSpacing: Int = DEFAULT_SECTION_SPACING,
 ) {
     companion object {
         const val DEFAULT_ICON_SIZE = 52
@@ -45,6 +47,9 @@ data class Settings(
         const val ICON_SIZE_STEP = 4
         const val DEFAULT_GRID_COLUMNS = 4
         val GRID_COLUMNS_RANGE = 3..6
+        const val DEFAULT_SECTION_SPACING = 32
+        val SECTION_SPACING_RANGE = 0..64
+        const val SECTION_SPACING_STEP = 4
     }
 }
 
@@ -187,6 +192,7 @@ class FreezeStore(context: Context) {
             putInt(KEY_GRID_COLUMNS, s.gridColumns)
             putString(KEY_BADGE_POSITION, s.badgePosition.name)
             putBoolean(KEY_TWO_LINE_LABELS, s.twoLineLabels)
+            putInt(KEY_SECTION_SPACING, s.sectionSpacing)
         }
     }
 
@@ -246,6 +252,7 @@ class FreezeStore(context: Context) {
         .put(KEY_GRID_COLUMNS, s.gridColumns)
         .put(KEY_BADGE_POSITION, s.badgePosition.name)
         .put(KEY_TWO_LINE_LABELS, s.twoLineLabels)
+        .put(KEY_SECTION_SPACING, s.sectionSpacing)
 
     /** Settings from a backup; anything missing or unknown keeps its default. */
     private fun settingsFrom(o: JSONObject): Settings {
@@ -261,6 +268,7 @@ class FreezeStore(context: Context) {
             badgePosition = runCatching { BadgePosition.valueOf(o.getString(KEY_BADGE_POSITION)) }
                 .getOrDefault(d.badgePosition),
             twoLineLabels = o.optBoolean(KEY_TWO_LINE_LABELS, d.twoLineLabels),
+            sectionSpacing = o.optInt(KEY_SECTION_SPACING, d.sectionSpacing).coerceIn(Settings.SECTION_SPACING_RANGE),
         )
     }
 
@@ -315,6 +323,8 @@ class FreezeStore(context: Context) {
         badgePosition = runCatching { BadgePosition.valueOf(prefs.getString(KEY_BADGE_POSITION, null)!!) }
             .getOrDefault(BadgePosition.ICON),
         twoLineLabels = prefs.getBoolean(KEY_TWO_LINE_LABELS, false),
+        sectionSpacing = prefs.getInt(KEY_SECTION_SPACING, Settings.DEFAULT_SECTION_SPACING)
+            .coerceIn(Settings.SECTION_SPACING_RANGE),
     )
 
     private fun defaultTab() = FreezeTab(UUID.randomUUID().toString(), "デフォルト", emptyList())
@@ -334,6 +344,7 @@ class FreezeStore(context: Context) {
         const val KEY_GRID_COLUMNS = "grid_columns"
         const val KEY_BADGE_POSITION = "badge_position"
         const val KEY_TWO_LINE_LABELS = "two_line_labels"
+        const val KEY_SECTION_SPACING = "section_spacing"
         const val KEY_FROZEN_BY_APP = "frozen_by_app"
     }
 }
