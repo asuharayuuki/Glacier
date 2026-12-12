@@ -50,7 +50,8 @@ data class Settings(
         const val ICON_SIZE_STEP = 4
         const val DEFAULT_GRID_COLUMNS = 4
         val GRID_COLUMNS_RANGE = 3..6
-        const val DEFAULT_SECTION_SPACING = 32
+        /** The spacing before it was made larger (and then adjustable). */
+        const val DEFAULT_SECTION_SPACING = 8
         val SECTION_SPACING_RANGE = 0..64
         const val SECTION_SPACING_STEP = 4
         const val DEFAULT_ROW_SPACING = 20
