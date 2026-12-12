@@ -24,6 +24,12 @@ object IconLoader {
     @Volatile
     private var diskDir: File? = null
 
+    /**
+     * Names of the files in the icon directory, listed once per process, so storing an icon
+     * does not list the whole directory again (after an icon pack change every icon is stored).
+     */
+    private var diskNames: MutableSet<String>? = null
+
     fun cached(pkg: String, iconPack: String?): Bitmap? = cache.get(key(pkg, iconPack))
 
     /** Must be called off the main thread. */
@@ -60,17 +66,27 @@ object IconLoader {
     /** Drops every cached icon (memory and disk), e.g. when the icon pack changes. */
     fun clear(context: Context) {
         cache.evictAll()
-        dir(context).listFiles()?.forEach { it.delete() }
+        synchronized(this) {
+            dir(context).listFiles()?.forEach { it.delete() }
+            diskNames = HashSet()
+        }
     }
 
     private fun writeToDisk(context: Context, pkg: String, iconPack: String?, file: File, bmp: Bitmap) {
         runCatching {
+            val dir = dir(context)
             // Remove icons stored for older versions of the app.
             val stem = fileStem(pkg, iconPack)
-            dir(context).listFiles { f -> f.name.startsWith(stem) }?.forEach { it.delete() }
+            synchronized(this) {
+                val names = diskNames ?: (dir.list()?.toHashSet() ?: HashSet()).also { diskNames = it }
+                names.filter { it.startsWith(stem) }.forEach { name ->
+                    File(dir, name).delete()
+                    names.remove(name)
+                }
+            }
             val tmp = File(file.path + ".tmp")
             tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            tmp.renameTo(file)
+            if (tmp.renameTo(file)) synchronized(this) { diskNames?.add(file.name) }
         }
     }
 

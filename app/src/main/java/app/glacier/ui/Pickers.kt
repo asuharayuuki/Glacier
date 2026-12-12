@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Keeps the full list of installed apps loaded and up to date while the calling screen is shown. */
+@Composable
+fun UsesCatalog(vm: MainViewModel) {
+    DisposableEffect(vm) {
+        vm.useCatalog()
+        onDispose { vm.releaseCatalog() }
+    }
+}
+
 /** The icon of a shortcut, from its [IconSpec]. */
 @Composable
 fun ShortcutIconImage(
@@ -90,15 +100,14 @@ fun ShortcutIconImage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val cached = remember(spec, fallbackPackage, iconPack) { ShortcutIcons.cached(spec, fallbackPackage, iconPack) }
     val bitmap: ImageBitmap? by produceState(
-        initialValue = remember(spec, fallbackPackage, iconPack) {
-            ShortcutIcons.cached(spec, fallbackPackage, iconPack)?.asImageBitmap()
-        },
+        initialValue = remember(cached) { cached?.asImageBitmap() },
         spec, fallbackPackage, iconPack,
     ) {
-        value = withContext(Dispatchers.IO) {
-            ShortcutIcons.load(context, spec, fallbackPackage, iconPack)
-        }.asImageBitmap()
+        val loaded = withContext(Dispatchers.IO) { ShortcutIcons.load(context, spec, fallbackPackage, iconPack) }
+        // Usually the cached bitmap already shown: no new image, no recomposition while scrolling.
+        if (loaded !== cached) value = loaded.asImageBitmap()
     }
     Box(modifier.size(size)) {
         bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(size)) }
@@ -155,15 +164,27 @@ private fun Centered(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) { content() }
 }
 
+/** Lowercased name and package of each app, made once per list so typing does not redo it. */
+fun searchKeys(apps: List<AppEntry>): List<String> = apps.map { (it.label + "\n" + it.packageName).lowercase() }
+
+/**
+ * [apps] (with their [keys] from [searchKeys]) that match [query] and [keep], recomputed only
+ * when one of them changes, not on every recomposition (e.g. each checkbox tap).
+ */
+@Composable
+fun rememberFiltered(apps: List<AppEntry>, keys: List<String>, query: String, keep: (AppEntry) -> Boolean, vararg filterKeys: Any?): List<AppEntry> {
+    val q = query.trim().lowercase()
+    return remember(apps, keys, q, *filterKeys) {
+        apps.filterIndexed { i, e -> keep(e) && (q.isEmpty() || keys[i].contains(q)) }
+    }
+}
+
 /** Installed apps matching [query], user apps or system apps, by name. */
 @Composable
 private fun rememberAppList(apps: Map<String, AppEntry>, query: String, system: Boolean?): List<AppEntry> {
     val sorted = remember(apps) { apps.values.sortedWith(compareBy({ it.isSystem }, { it.label.lowercase() })) }
-    val q = query.trim().lowercase()
-    return sorted.filter {
-        (system == null || it.isSystem == system) &&
-            (q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q))
-    }
+    val keys = remember(sorted) { searchKeys(sorted) }
+    return rememberFiltered(sorted, keys, query, { system == null || it.isSystem == system }, system)
 }
 
 /**
@@ -179,6 +200,7 @@ fun AppPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
 ) {
+    UsesCatalog(vm)
     val apps by vm.apps.collectAsStateWithLifecycle()
     val catalogReady by vm.catalogReady.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -329,6 +351,7 @@ private fun AppIconTab(
     iconPack: String?,
     onPick: (IconSpec) -> Unit,
 ) {
+    UsesCatalog(vm)
     val apps by vm.apps.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val shown = rememberAppList(apps, query, system = null)

@@ -76,6 +76,7 @@ private val SelectionSaver = listSaver<Set<String>, String>(save = { it.toList()
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
+    UsesCatalog(vm)
     val apps by vm.apps.collectAsStateWithLifecycle()
     val tabs by vm.tabs.collectAsStateWithLifecycle()
     val selectedId by vm.selectedTab.collectAsStateWithLifecycle()
@@ -117,11 +118,8 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
     }
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     val userCount = remember(all) { all.count { !it.isSystem } }
-    val q = query.trim().lowercase()
-    val shown = all.filter {
-        it.isSystem == showSystem &&
-            (q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q))
-    }
+    val keys = remember(all) { searchKeys(all) }
+    val shown = rememberFiltered(all, keys, query, { it.isSystem == showSystem }, showSystem)
 
     Scaffold(
         topBar = {

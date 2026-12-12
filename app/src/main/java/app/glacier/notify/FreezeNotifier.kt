@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.glacier.GlacierApp
+import app.glacier.data.AppEntry
 import app.glacier.R
 import app.glacier.ui.MainActivity
 
@@ -48,11 +49,12 @@ object FreezeNotifier {
      * otherwise it only updates an existing one, and removes it when nothing is unfrozen.
      * Must be called off the main thread.
      */
-    fun update(context: Context, createIfMissing: Boolean = false) {
+    fun update(context: Context, createIfMissing: Boolean = false, known: Map<String, AppEntry?>? = null) {
         if (!createIfMissing && !isShowing(context)) return
         val app = GlacierApp.get(context)
+        // [known]: states the caller has just read, so they are not read a second time.
         val unfrozen = app.store.allListedPackages()
-            .mapNotNull { app.apps.load(it) }
+            .mapNotNull { pkg -> if (known != null && pkg in known) known[pkg] else app.apps.load(pkg) }
             .filterNot { it.frozen }
         if (unfrozen.isEmpty()) {
             cancel(context)

@@ -135,6 +135,7 @@ class AppRepository(private val context: Context) {
     fun loadCached(): Map<String, AppEntry> = runCatching {
         val arr = JSONArray(String(cacheFile.readFully(), Charsets.UTF_8))
         val map = LinkedHashMap<String, AppEntry>(arr.length())
+        val keys = HashMap<String, Long>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val e = AppEntry(
@@ -147,11 +148,24 @@ class AppRepository(private val context: Context) {
             )
             map[e.packageName] = e
             labelCache.putIfAbsent(e.packageName, o.getLong("k") to e.label)
+            keys[e.packageName] = o.getLong("k")
         }
+        savedSnapshot = map to keys
         map
     }.getOrDefault(emptyMap())
 
-    fun saveCache(apps: Map<String, AppEntry>) {
+    /** What the cache file holds now (entries and label keys), to skip writing the same again. */
+    @Volatile
+    private var savedSnapshot: Pair<Map<String, AppEntry>, Map<String, Long>>? = null
+
+    /** Writes the snapshot unless it is the one already on disk. */
+    fun saveCacheIfChanged(apps: Map<String, AppEntry>) {
+        val keys = apps.keys.associateWith { labelCache[it]?.first ?: 0L }
+        if (savedSnapshot?.let { it.first == apps && it.second == keys } == true) return
+        if (saveCache(apps)) savedSnapshot = apps to keys
+    }
+
+    private fun saveCache(apps: Map<String, AppEntry>): Boolean {
         val arr = JSONArray()
         apps.values.forEach { e ->
             arr.put(
@@ -170,8 +184,10 @@ class AppRepository(private val context: Context) {
             out = cacheFile.startWrite()
             out.write(arr.toString().toByteArray(Charsets.UTF_8))
             cacheFile.finishWrite(out)
+            return true
         } catch (e: Exception) {
             out?.let { cacheFile.failWrite(it) }
+            return false
         }
     }
 

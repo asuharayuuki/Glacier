@@ -75,6 +75,37 @@ class MainViewModel(
     private var cacheApplied = false
     private var fullLoad: Job? = null
 
+    /**
+     * The full list of installed apps is only needed by screens that list them (adding apps, the
+     * pickers, the shortcut editor). It is not reloaded on every return to the home screen, whose
+     * apps are refreshed on their own; it is marked stale and reloaded when such a screen is open.
+     */
+    private var catalogStale = true
+    private var catalogUsers = 0
+
+    /** A screen that lists every installed app opened ([releaseCatalog] when it closes). */
+    fun useCatalog() {
+        catalogUsers++
+        if (catalogStale) loadCatalog()
+    }
+
+    fun releaseCatalog() {
+        catalogUsers--
+    }
+
+    /** Reloads the full app list, or joins the load already running. */
+    private fun loadCatalog(): Job {
+        fullLoad?.takeIf { it.isActive }?.let { return it }
+        catalogStale = false
+        return viewModelScope.launch {
+            val all = withContext(Dispatchers.IO) { app.apps.loadAll() }
+            _apps.value = all
+            _catalogReady.value = true
+            // Rewritten only when something changed.
+            withContext(Dispatchers.IO) { app.apps.saveCacheIfChanged(all) }
+        }.also { fullLoad = it }
+    }
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -111,7 +142,7 @@ class MainViewModel(
     fun pullRefresh() = viewModelScope.launch {
         _refreshing.value = true
         try {
-            refresh().join()
+            refresh(full = true).join()
             if (_root.value != true) checkRoot().join()
         } finally {
             _refreshing.value = false
@@ -122,9 +153,10 @@ class MainViewModel(
      * Shows something immediately and refines it in steps:
      * 1. the snapshot saved last time (instant, no PackageManager work),
      * 2. the current state of the apps in the freeze lists (a few calls),
-     * 3. the full list of installed apps in the background (slow: labels of every app).
+     * 3. the full list of installed apps (slow: every installed package), only when [full] or
+     *    while a screen that lists every app is open; otherwise it waits until one opens.
      */
-    fun refresh() = viewModelScope.launch {
+    fun refresh(full: Boolean = false) = viewModelScope.launch {
         // Shortcut names from commands update on their own; the list does not wait for them.
         refreshLabels()
         if (!cacheApplied) {
@@ -144,22 +176,11 @@ class MainViewModel(
         }
         _loading.value = false
         // Opening the app also shows the status notification when listed apps are still unfrozen
-        // (and removes it when everything is frozen).
-        withContext(Dispatchers.IO) { FreezeNotifier.update(app, createIfMissing = true) }
+        // (and removes it when everything is frozen). It reuses the states just read.
+        withContext(Dispatchers.IO) { FreezeNotifier.update(app, createIfMissing = true, known = current) }
 
-        // A full load already running will deliver the same result.
-        val running = fullLoad
-        if (running != null && running.isActive) {
-            running.join()
-            return@launch
-        }
-        fullLoad = launch {
-            val all = withContext(Dispatchers.IO) { app.apps.loadAll() }
-            _apps.value = all
-            _catalogReady.value = true
-            withContext(Dispatchers.IO) { app.apps.saveCache(all) }
-        }
-        fullLoad?.join()
+        catalogStale = true
+        if (full || catalogUsers > 0) loadCatalog().join()
     }
 
     private fun refreshPackages(packages: Collection<String>) = viewModelScope.launch {

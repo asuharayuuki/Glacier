@@ -152,6 +152,9 @@ fun HomeScreen(
 
     var dialog by remember { mutableStateOf<HomeDialog?>(null) }
     var menuKey by remember { mutableStateOf<String?>(null) }
+    // The tile whose menu is open or closing: only that tile composes a menu at all
+    // (kept after closing so the close animation still plays).
+    var menuTile by remember { mutableStateOf<String?>(null) }
     var riskConfirm by remember { mutableStateOf<AppEntry?>(null) }
     var topMenu by remember { mutableStateOf(false) }
     var manageTabs by remember { mutableStateOf(false) }
@@ -160,7 +163,8 @@ fun HomeScreen(
     val tabOf = remember(tabs) { tabs.flatMap { t -> t.packages.map { it to t } }.toMap() }
     val shortcutById = remember(shortcuts) { shortcuts.associateBy { it.id } }
     // Shortcuts first (like a tab of their own), then every tab, all in one vertical list.
-    val sections = buildList {
+    val sections = remember(shortcuts, tabs, apps) {
+        buildList {
         if (shortcuts.isNotEmpty()) {
             add(GridSection(SHORTCUTS_SECTION, shortcuts.map { SC + it.id }) { keys ->
                 vm.reorderShortcuts(keys.map { it.removePrefix(SC) })
@@ -168,6 +172,7 @@ fun HomeScreen(
         }
         tabs.forEach { t ->
             add(GridSection(t.id, t.packages.filter { it in apps }) { vm.reorder(t.id, it) })
+        }
         }
     }
     val addApps = {
@@ -195,8 +200,13 @@ fun HomeScreen(
         if (index >= 0) scope.launch { gridState.animateScrollToItem(index) }
     }
     // The bar under the app bar takes the app bar's color, which changes once content scrolls under it.
+    // overlappedFraction changes on every scroll frame; reading it directly here would recompose
+    // the whole home screen (and every visible tile) each frame. Only the crossing matters.
+    val scrolledUnder by remember(scrollBehavior.state) {
+        derivedStateOf { scrollBehavior.state.overlappedFraction > 0.01f }
+    }
     val barColor by animateColorAsState(
-        if (scrollBehavior.state.overlappedFraction > 0.01f) MaterialTheme.colorScheme.surfaceContainer
+        if (scrolledUnder) MaterialTheme.colorScheme.surfaceContainer
         else MaterialTheme.colorScheme.surface,
         label = "barColor",
     )
@@ -287,6 +297,11 @@ fun HomeScreen(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     return@PullToRefreshBox
                 }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Icons are never wider than a cell (8dp content padding each side, 4dp per tile side).
+                val cellIcon = remember(maxWidth, settings.gridColumns, settings.iconSize) {
+                    minOf(settings.iconSize.dp, (maxWidth - 16.dp) / settings.gridColumns - 8.dp).coerceAtLeast(16.dp)
+                }
                 SectionedReorderableGrid(
                     sections = sections,
                     onItemClick = { key ->
@@ -295,7 +310,7 @@ fun HomeScreen(
                             if (key.startsWith(SC)) vm.runShortcut(key.removePrefix(SC)) else vm.launch(key)
                         }
                     },
-                    onItemLongPress = { menuKey = it },
+                    onItemLongPress = { menuTile = it; menuKey = it },
                     columns = settings.gridColumns,
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 96.dp),
                     gridState = gridState,
@@ -315,7 +330,7 @@ fun HomeScreen(
                         val disabled = vm.isShortcutDisabled(shortcut, disabledShortcuts)
                         GridTile(
                             label = vm.shortcutName(shortcut, labels),
-                            iconSize = settings.iconSize.dp,
+                            iconSize = cellIcon,
                             twoLineLabel = settings.twoLineLabels,
                             rowSpacing = settings.rowSpacing.dp,
                             dragging = dragging,
@@ -324,7 +339,7 @@ fun HomeScreen(
                         ) { size ->
                             ShortcutIconImage(shortcut.icon, shortcut.iconPackage, settings.iconPack, size)
                         }
-                        ShortcutMenu(
+                        if (menuTile == key) ShortcutMenu(
                             title = vm.shortcutName(shortcut, labels),
                             expanded = menuKey == key,
                             canRun = !disabled,
@@ -340,13 +355,13 @@ fun HomeScreen(
                         AppGridItem(
                             entry = entry,
                             iconPack = settings.iconPack,
-                            iconSize = settings.iconSize.dp,
+                            iconSize = cellIcon,
                             badgePosition = settings.badgePosition,
                             twoLineLabel = settings.twoLineLabels,
                             rowSpacing = settings.rowSpacing.dp,
                             dragging = dragging,
                         )
-                        AppMenu(
+                        if (menuTile == key) AppMenu(
                             entry = entry,
                             expanded = menuKey == key,
                             otherTabs = tabs.filter { it.id != tab?.id },
@@ -365,6 +380,7 @@ fun HomeScreen(
                             },
                         )
                     }
+                }
                 }
             }
         }
@@ -603,7 +619,7 @@ private fun GridTile(
     enabled: Boolean = true,
     icon: @Composable (size: Dp) -> Unit,
 ) {
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -620,8 +636,8 @@ private fun GridTile(
             .padding(vertical = rowSpacing / 2, horizontal = 4.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
-        // Never wider than the cell, so a large icon still fits with many columns.
-        val size = minOf(iconSize, maxWidth)
+        // Already capped to the cell width by the caller.
+        val size = iconSize
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = if (enabled) Modifier else Modifier.disabledLook(),
@@ -658,14 +674,16 @@ private fun GridTile(
     }
 }
 
+/** Greyscale at the Material disabled opacity; drawing happens on the main thread only. */
+private val disabledPaint = Paint().apply {
+    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    alpha = 0.38f
+}
+
 /** Draws the content in greyscale at the Material disabled opacity. */
 private fun Modifier.disabledLook(): Modifier = drawWithContent {
-    val paint = Paint().apply {
-        colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-        alpha = 0.38f
-    }
     drawIntoCanvas { canvas ->
-        canvas.saveLayer(Rect(Offset.Zero, size), paint)
+        canvas.saveLayer(Rect(Offset.Zero, size), disabledPaint)
         drawContent()
         canvas.restore()
     }

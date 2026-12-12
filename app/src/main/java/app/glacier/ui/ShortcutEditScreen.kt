@@ -95,6 +95,8 @@ private val ShortcutAction.kind: ActionKind
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
+    // Names of the apps to unfreeze and to open come from the full list.
+    UsesCatalog(vm)
     val draft by vm.draft.collectAsStateWithLifecycle()
     val d = draft
     if (d == null) {
