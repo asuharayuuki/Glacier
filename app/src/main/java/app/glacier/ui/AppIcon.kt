@@ -30,6 +30,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * The icon of [packageName], or null while it loads. Icons already in memory (the usual case
+ * while scrolling) are returned at once, without starting a coroutine.
+ */
+@Composable
+fun rememberAppIcon(packageName: String, iconPack: String?): ImageBitmap? {
+    val context = LocalContext.current
+    val cached = remember(packageName, iconPack) { IconLoader.cached(packageName, iconPack)?.asImageBitmap() }
+    if (cached != null) return cached
+    var loaded by remember(packageName, iconPack) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(packageName, iconPack) {
+        loaded = withContext(Dispatchers.IO) { IconLoader.load(context, packageName, iconPack) }?.asImageBitmap()
+    }
+    return loaded
+}
+
+/**
  * App icon; frozen apps keep their normal colors and get a snowflake badge.
  */
 @Composable
@@ -40,17 +56,9 @@ fun AppIcon(
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
 ) {
-    val context = LocalContext.current
-    val cached = remember(packageName, iconPack) { IconLoader.cached(packageName, iconPack)?.asImageBitmap() }
-    var loaded by remember(packageName, iconPack) { mutableStateOf<ImageBitmap?>(null) }
-    // Tiles scrolled into view mostly find their icon in memory: no coroutine is started for them.
-    if (cached == null) {
-        LaunchedEffect(packageName, iconPack) {
-            loaded = withContext(Dispatchers.IO) { IconLoader.load(context, packageName, iconPack) }?.asImageBitmap()
-        }
-    }
+    val bitmap = rememberAppIcon(packageName, iconPack)
     Box(modifier.size(size)) {
-        val bmp = cached ?: loaded
+        val bmp = bitmap
         if (bmp != null) {
             Image(
                 bitmap = bmp,

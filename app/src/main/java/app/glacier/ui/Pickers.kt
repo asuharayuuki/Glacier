@@ -90,15 +90,9 @@ fun UsesCatalog(vm: MainViewModel) {
     }
 }
 
-/** The icon of a shortcut, from its [IconSpec]. */
+/** The bitmap of a shortcut's icon, or null while it loads. */
 @Composable
-fun ShortcutIconImage(
-    spec: IconSpec,
-    fallbackPackage: String?,
-    iconPack: String?,
-    size: Dp,
-    modifier: Modifier = Modifier,
-) {
+fun rememberShortcutIcon(spec: IconSpec, fallbackPackage: String?, iconPack: String?): ImageBitmap? {
     val context = LocalContext.current
     val cached = remember(spec, fallbackPackage, iconPack) { ShortcutIcons.cached(spec, fallbackPackage, iconPack) }
     val bitmap: ImageBitmap? by produceState(
@@ -109,6 +103,19 @@ fun ShortcutIconImage(
         // Usually the cached bitmap already shown: no new image, no recomposition while scrolling.
         if (loaded !== cached) value = loaded.asImageBitmap()
     }
+    return bitmap
+}
+
+/** The icon of a shortcut, from its [IconSpec]. */
+@Composable
+fun ShortcutIconImage(
+    spec: IconSpec,
+    fallbackPackage: String?,
+    iconPack: String?,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap = rememberShortcutIcon(spec, fallbackPackage, iconPack)
     Box(modifier.size(size)) {
         bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(size)) }
     }

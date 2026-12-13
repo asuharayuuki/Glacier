@@ -17,18 +17,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,8 +33,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -88,28 +83,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.text.BasicText
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.Animatable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.data.AppEntry
-import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeTab
 import app.glacier.data.GlacierShortcut
 
@@ -129,7 +126,7 @@ private const val SHORTCUTS_SECTION = "__shortcuts__"
 /** Grid keys of shortcuts are prefixed so they never clash with package names. */
 private const val SC = "sc:"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     vm: MainViewModel,
@@ -159,7 +156,6 @@ fun HomeScreen(
     var riskConfirm by remember { mutableStateOf<AppEntry?>(null) }
     var topMenu by remember { mutableStateOf(false) }
     var manageTabs by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     val tabOf = remember(tabs) { tabs.flatMap { t -> t.packages.map { it to t } }.toMap() }
     val shortcutById = remember(shortcuts) { shortcuts.associateBy { it.id } }
@@ -181,7 +177,10 @@ fun HomeScreen(
     }
 
     // ---- chip bar: one chip per section; tapping scrolls the grid to it ----
-    val gridState = rememberLazyGridState()
+    // Tiles within a screen's height above and below the visible ones are composed ahead of time
+    // (between frames) and kept, so a fast fling finds them ready instead of composing them
+    // inside its frames, and scrolling back recomposes nothing.
+    val gridState = rememberLazyGridState(LazyLayoutCacheWindow(1f, 1f))
     val scope = rememberCoroutineScope()
     val currentSections by rememberUpdatedState(sections)
     // A tapped chip stays selected even if the grid cannot scroll its section to the top
@@ -204,7 +203,7 @@ fun HomeScreen(
     val scrollToSection = { key: String ->
         tappedSection = key
         val index = sections.headerIndexOf(key)
-        if (index >= 0) scope.launch { gridState.animateScrollToItem(index) }
+        if (index >= 0) scope.launch { gridState.animateScrollToItemSmoothly(index) }
     }
     val chips = remember(sections, tabs) {
         sections.map { section ->
@@ -216,26 +215,26 @@ fun HomeScreen(
         }
     }
     // The bar under the app bar takes the app bar's color, which changes once content scrolls under it.
-    // overlappedFraction changes on every scroll frame; reading it directly here would recompose
-    // the whole home screen (and every visible tile) each frame. Only the crossing matters.
-    val scrolledUnder by remember(scrollBehavior.state) {
-        derivedStateOf { scrollBehavior.state.overlappedFraction > 0.01f }
-    }
-    // Read only while drawing: the color animation then redraws the bar without recomposing
-    // the app bar and every chip on each of its frames.
-    val barColor = animateColorAsState(
-        if (scrolledUnder) MaterialTheme.colorScheme.surfaceContainer
-        else MaterialTheme.colorScheme.surface,
-        label = "barColor",
+    // The scroll position is watched outside composition and the color is read only while drawing:
+    // scrolling and the color animation recompose nothing.
+    val barColors by rememberUpdatedState(
+        MaterialTheme.colorScheme.surface to MaterialTheme.colorScheme.surfaceContainer,
     )
+    val barColor = remember { Animatable(barColors.first) }
+    // Read from the grid itself: an app bar scroll behavior would update its state on every scroll
+    // frame and make the app bar check it each time, for an app bar that never moves.
+    LaunchedEffect(gridState) {
+        snapshotFlow {
+            val scrolled = gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+            if (scrolled) barColors.second else barColors.first
+        }.collectLatest { barColor.animateTo(it) }
+    }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             Column(Modifier.drawBehind { drawRect(barColor.value) }) {
                 TopAppBar(
                     title = { Text("Glacier") },
-                    scrollBehavior = scrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
                         scrolledContainerColor = Color.Transparent,
@@ -311,9 +310,14 @@ fun HomeScreen(
                 }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                 // Icons are never wider than a cell (8dp content padding each side, 4dp per tile side).
-                val cellIcon = remember(maxWidth, settings.gridColumns, settings.iconSize) {
-                    minOf(settings.iconSize.dp, (maxWidth - 16.dp) / settings.gridColumns - 8.dp).coerceAtLeast(16.dp)
-                }
+                val cellWidth = (maxWidth - 16.dp) / settings.gridColumns
+                val tileStyle = rememberTileStyle(
+                    cellWidth = cellWidth,
+                    iconSize = minOf(settings.iconSize.dp, cellWidth - 8.dp).coerceAtLeast(16.dp),
+                    twoLineLabel = settings.twoLineLabels,
+                    rowSpacing = settings.rowSpacing.dp,
+                    badgePosition = settings.badgePosition,
+                )
                 SectionedReorderableGrid(
                     sections = sections,
                     onItemClick = { key ->
@@ -340,21 +344,19 @@ fun HomeScreen(
                         SectionHeader(title, first = index == 0, spacing = settings.sectionSpacing.dp)
                     },
                     empty = { section -> EmptySection(onAddApps = { onAddApps(section.key) }) },
-                ) { key, dragging ->
+                ) { key, dragging, pressed ->
                     if (key.startsWith(SC)) {
                         val shortcut = shortcutById[key.removePrefix(SC)] ?: return@SectionedReorderableGrid
                         val disabled = vm.isShortcutDisabled(shortcut, disabledShortcuts)
-                        GridTile(
+                        HomeTile(
                             label = vm.shortcutName(shortcut, labels),
-                            iconSize = cellIcon,
-                            twoLineLabel = settings.twoLineLabels,
-                            rowSpacing = settings.rowSpacing.dp,
-                            dragging = dragging,
-                            frozenMark = false,
+                            icon = rememberShortcutIcon(shortcut.icon, shortcut.iconPackage, settings.iconPack),
+                            frozen = false,
                             enabled = !disabled,
-                        ) { size ->
-                            ShortcutIconImage(shortcut.icon, shortcut.iconPackage, settings.iconPack, size)
-                        }
+                            dragging = dragging,
+                            pressed = pressed,
+                            style = tileStyle,
+                        )
                         if (menuTile == key) ShortcutMenu(
                             title = vm.shortcutName(shortcut, labels),
                             expanded = menuKey == key,
@@ -368,14 +370,14 @@ fun HomeScreen(
                     } else {
                         val entry = apps[key] ?: return@SectionedReorderableGrid
                         val tab = tabOf[key]
-                        AppGridItem(
-                            entry = entry,
-                            iconPack = settings.iconPack,
-                            iconSize = cellIcon,
-                            badgePosition = settings.badgePosition,
-                            twoLineLabel = settings.twoLineLabels,
-                            rowSpacing = settings.rowSpacing.dp,
+                        HomeTile(
+                            label = entry.label,
+                            icon = rememberAppIcon(entry.packageName, settings.iconPack),
+                            frozen = entry.frozen,
+                            enabled = true,
                             dragging = dragging,
+                            pressed = pressed,
+                            style = tileStyle,
                         )
                         if (menuTile == key) AppMenu(
                             entry = entry,
@@ -505,44 +507,77 @@ private fun SectionHeader(title: String, first: Boolean, spacing: Dp) {
     }
 }
 
-/** Horizontally scrolling filter chips, one per section of the home grid. */
+/**
+ * Horizontally scrolling chips, one per section of the home grid. The selection is read only while
+ * drawing and by an effect, so scrolling the grid into another section recomposes nothing here.
+ */
 @Composable
 private fun SectionChips(
     chips: List<Pair<String, String>>,
-    /** Read here, so a change of section recomposes only this bar. */
     selected: () -> String?,
     onSelect: (String) -> Unit,
 ) {
-    val selectedKey = selected()
     val rowState = rememberLazyListState()
-    val selectedIndex = chips.indexOfFirst { it.first == selectedKey }
+    val currentChips by rememberUpdatedState(chips)
     // Keep the selected chip in view as the grid scrolls through the sections.
-    LaunchedEffect(selectedIndex) {
-        if (selectedIndex < 0) return@LaunchedEffect
-        val layout = rowState.layoutInfo
-        val item = layout.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
-        val fullyVisible = item != null &&
-            item.offset >= layout.viewportStartOffset &&
-            item.offset + item.size <= layout.viewportEndOffset
-        if (!fullyVisible) rowState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
-    }
-    // Chips are 32dp tall; without the 48dp minimum touch height the bar stays compact.
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        LazyRow(
-            state = rowState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-        ) {
-            itemsIndexed(chips, key = { _, chip -> chip.first }) { _, (key, label) ->
-                FilterChip(
-                    selected = key == selectedKey,
-                    onClick = { onSelect(key) },
-                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
+    LaunchedEffect(rowState) {
+        snapshotFlow { currentChips.indexOfFirst { it.first == selected() } }.collect { selectedIndex ->
+            if (selectedIndex < 0) return@collect
+            val layout = rowState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+            val fullyVisible = item != null &&
+                item.offset >= layout.viewportStartOffset &&
+                item.offset + item.size <= layout.viewportEndOffset
+            if (!fullyVisible) rowState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
         }
     }
+    LazyRow(
+        state = rowState,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+    ) {
+        items(chips, key = { it.first }) { (key, label) ->
+            SectionChip(label, isSelected = { selected() == key }, onClick = { onSelect(key) })
+        }
+    }
+}
+
+private val chipShape = RoundedCornerShape(8.dp)
+
+/** A filter chip reduced to what the bar needs: drawn selected or not without recomposing. */
+@Composable
+private fun SectionChip(label: String, isSelected: () -> Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    BasicText(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = { if (isSelected()) colors.onSecondaryContainer else colors.onSurfaceVariant },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .height(32.dp)
+            .drawBehind {
+                val radius = CornerRadius(8.dp.toPx())
+                if (isSelected()) {
+                    drawRoundRect(colors.secondaryContainer, cornerRadius = radius)
+                } else {
+                    val stroke = 1.dp.toPx()
+                    drawRoundRect(
+                        colors.outlineVariant,
+                        topLeft = Offset(stroke / 2, stroke / 2),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = radius,
+                        style = Stroke(stroke),
+                    )
+                }
+            }
+            .clip(chipShape)
+            .semantics { selected = isSelected() }
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 16.dp)
+            .wrapContentHeight(),
+    )
 }
 
 /** Rename, reorder and delete tabs (all from the top-right menu). */
@@ -607,120 +642,6 @@ private fun EmptySection(onAddApps: () -> Unit) {
         }
     }
 }
-
-@Composable
-private fun AppGridItem(
-    entry: AppEntry,
-    iconPack: String?,
-    iconSize: Dp,
-    badgePosition: BadgePosition,
-    twoLineLabel: Boolean,
-    rowSpacing: Dp,
-    dragging: Boolean,
-) {
-    val markOnLabel = entry.frozen && badgePosition == BadgePosition.LABEL
-    GridTile(entry.label, iconSize, twoLineLabel, rowSpacing, dragging, frozenMark = markOnLabel) { size ->
-        AppIcon(entry.packageName, iconPack, entry.frozen && !markOnLabel, size = size)
-    }
-}
-
-/** An icon with its name below, as on a launcher. [frozenMark] puts the snowflake left of the name. */
-@Composable
-private fun GridTile(
-    label: String,
-    iconSize: Dp,
-    twoLineLabel: Boolean,
-    rowSpacing: Dp,
-    dragging: Boolean,
-    frozenMark: Boolean,
-    /** False: greyed out (a shortcut whose disable condition holds). */
-    enabled: Boolean = true,
-    icon: @Composable (size: Dp) -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (dragging) {
-                    Modifier.background(
-                        MaterialTheme.colorScheme.surfaceContainerHighest,
-                        RoundedCornerShape(16.dp),
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            // Half of the row gap above and below each tile (a setting).
-            .padding(vertical = rowSpacing / 2, horizontal = 4.dp),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        // Already capped to the cell width by the caller.
-        val size = iconSize
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = if (enabled) Modifier else Modifier.disabledLook(),
-        ) {
-            icon(size)
-            Spacer(Modifier.height(6.dp))
-            val lines = if (twoLineLabel) 2 else 1
-            if (frozenMark) {
-                // The snowflake is inline text content, so it stays left of the name on either line count.
-                Text(
-                    text = buildAnnotatedString {
-                        appendInlineContent(FROZEN_MARK, "❄")
-                        append(' ')
-                        append(label)
-                    },
-                    inlineContent = frozenMarkContent,
-                    style = MaterialTheme.typography.labelMedium,
-                    minLines = lines,
-                    maxLines = lines,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            } else {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    minLines = lines,
-                    maxLines = lines,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
-
-/** Greyscale at the Material disabled opacity; drawing happens on the main thread only. */
-private val disabledPaint = Paint().apply {
-    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-    alpha = 0.38f
-}
-
-/** Draws the content in greyscale at the Material disabled opacity. */
-private fun Modifier.disabledLook(): Modifier = drawWithContent {
-    drawIntoCanvas { canvas ->
-        canvas.saveLayer(Rect(Offset.Zero, size), disabledPaint)
-        drawContent()
-        canvas.restore()
-    }
-}
-
-private const val FROZEN_MARK = "frozen"
-
-private val frozenMarkContent = mapOf(
-    FROZEN_MARK to InlineTextContent(
-        Placeholder(width = 1.1.em, height = 1.1.em, placeholderVerticalAlign = PlaceholderVerticalAlign.Center),
-    ) {
-        Icon(
-            Icons.Filled.AcUnit,
-            contentDescription = "凍結中",
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.fillMaxSize(),
-        )
-    },
-)
 
 @Composable
 private fun AppMenu(

@@ -1,13 +1,11 @@
 package app.glacier.ui
 
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -17,8 +15,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,7 +24,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -38,6 +33,15 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** How long a touch waits before its item is highlighted (Android's tap timeout). */
+private const val PRESS_DELAY_MS = 100L
+
+/** How long items keep animating after a reorder, so the last move finishes before it stops. */
+private const val SETTLE_MS = 600L
 
 /** One block of a [SectionedReorderableGrid]: a header, then its items (keys unique across sections). */
 class GridSection(
@@ -57,6 +61,29 @@ fun List<GridSection>.headerIndexOf(key: String): Int {
         index += 1 + section.items.size.coerceAtLeast(1)
     }
     return -1
+}
+
+/**
+ * Scrolls item [index] to the top of the grid in one motion. animateScrollToItem does not know how
+ * far an item out of view is, so it scrolls in steps that each slow to a stop: from the end of a
+ * long grid to its start it visibly scrolls twice or more. Instead, an item out of view is jumped to
+ * from half a screen away, and that last half screen is animated.
+ */
+suspend fun LazyGridState.animateScrollToItemSmoothly(index: Int) {
+    val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+    if (item != null) {
+        // Offsets count from the start of the content, as scrollToItem(index) places the item.
+        // Stops early at the end of the grid when the item cannot reach the top.
+        animateScrollBy(item.offset.y.toFloat())
+        return
+    }
+    val forward = index > firstVisibleItemIndex
+    val approach = layoutInfo.viewportSize.height / 2f
+    scrollToItem(index)
+    // Step back towards where the grid came from (not drawn: no frame passes in between), then
+    // animate exactly that distance, so the grid ends where scrollToItem put it.
+    val moved = scrollBy(if (forward) -approach else approach)
+    animateScrollBy(-moved)
 }
 
 /** Key of the section shown at grid index [index] (the last one whose header is at or above it). */
@@ -79,6 +106,8 @@ private class GridDragState(val grid: LazyGridState) {
     var override by mutableStateOf<List<String>?>(null)
     var draggingKey by mutableStateOf<String?>(null)
     var dragOffset by mutableStateOf(Offset.Zero)
+    /** The item being touched, shown highlighted; read by the items only while drawing. */
+    var pressedKey by mutableStateOf<String?>(null)
     private var startOrder: List<String> = emptyList()
 
     /** Grid index of the first item of each section (headers take an index too). */
@@ -163,7 +192,8 @@ fun SectionedReorderableGrid(
     columns: Int = 4,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     gridState: LazyGridState = rememberLazyGridState(),
-    itemContent: @Composable (key: String, dragging: Boolean) -> Unit,
+    /** [pressed] is read while drawing, so a touch redraws the item without recomposing it. */
+    itemContent: @Composable (key: String, dragging: Boolean, pressed: () -> Boolean) -> Unit,
 ) {
     val state = remember(gridState) { GridDragState(gridState) }
     val haptics = LocalHapticFeedback.current
@@ -172,11 +202,13 @@ fun SectionedReorderableGrid(
     val longPress by rememberUpdatedState(onItemLongPress)
     val draggingChange by rememberUpdatedState(onDraggingChange)
 
-    // The store delivered a new list: drop the local order.
+    // The store delivered a new list: drop the local order. The section stops animating its
+    // items once the last move has had time to settle.
     LaunchedEffect(sections.map { it.items }) {
         if (state.draggingKey == null) {
             state.override = null
-            state.sectionKey = null
+            delay(SETTLE_MS)
+            if (state.draggingKey == null) state.sectionKey = null
         }
     }
 
@@ -223,18 +255,20 @@ fun SectionedReorderableGrid(
     ) {
         shownSections.forEachIndexed { sectionIndex, (section, shown) ->
             item(key = "header:${section.key}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                Box(Modifier.animateItem()) { header(section, sectionIndex) }
+                header(section, sectionIndex)
             }
             if (shown.isEmpty()) {
                 item(key = "empty:${section.key}", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
-                    Box(Modifier.animateItem()) { empty(section) }
+                    empty(section)
                 }
             }
+            // Items slide to their new places only in the section being reordered: an animated item
+            // makes the grid track it on every layout pass, which scrolling does not need.
+            val reordering = state.sectionKey == section.key
             items(shown, key = { it }, contentType = itemContentType) { pkg ->
                 val dragging = state.draggingKey == pkg
-                val interaction = remember { MutableInteractionSource() }
-                val itemModifier = if (dragging) {
-                    Modifier
+                val itemModifier = when {
+                    dragging -> Modifier
                         .zIndex(1f)
                         .graphicsLayer {
                             translationX = state.dragOffset.x
@@ -242,28 +276,40 @@ fun SectionedReorderableGrid(
                             scaleX = 1.08f
                             scaleY = 1.08f
                         }
-                } else {
-                    Modifier.animateItem()
+                    reordering -> Modifier.animateItem()
+                    else -> Modifier
                 }
                 Box(
-                    itemModifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .indication(interaction, ripple())
-                        .pointerInput(pkg, section.key) {
+                    itemModifier.pointerInput(pkg, section.key) {
+                        coroutineScope {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                val press = PressInteraction.Press(down.position)
-                                interaction.tryEmit(press)
+                                // Highlighted only once the touch is clearly not the start of a scroll
+                                // (Android's tap timeout), so a fast swipe does not light up tiles.
+                                val highlight = launch {
+                                    delay(PRESS_DELAY_MS)
+                                    state.pressedKey = pkg
+                                }
                                 val long = awaitLongPressOrCancellation(down.id)
+                                highlight.cancel()
                                 if (long == null) {
                                     val up = currentEvent.changes.firstOrNull { it.id == down.id }
                                     val isTap = up != null && up.changedToUp() &&
                                         (up.position - down.position).getDistance() < viewConfiguration.touchSlop
-                                    interaction.tryEmit(if (isTap) PressInteraction.Release(press) else PressInteraction.Cancel(press))
-                                    if (isTap) click(pkg)
+                                    if (isTap) {
+                                        // A quick tap still shows the highlight briefly.
+                                        launch {
+                                            state.pressedKey = pkg
+                                            delay(PRESS_DELAY_MS)
+                                            if (state.pressedKey == pkg) state.pressedKey = null
+                                        }
+                                        click(pkg)
+                                    } else if (state.pressedKey == pkg) {
+                                        state.pressedKey = null
+                                    }
                                     return@awaitEachGesture
                                 }
-                                interaction.tryEmit(PressInteraction.Cancel(press))
+                                if (state.pressedKey == pkg) state.pressedKey = null
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val current = currentSections.firstOrNull { it.key == section.key }
                                     ?: return@awaitEachGesture
@@ -281,9 +327,10 @@ fun SectionedReorderableGrid(
                                 if (newOrder != null) current.onReorder(newOrder)
                                 if (!moved) longPress(pkg)
                             }
-                        },
+                        }
+                    },
                 ) {
-                    itemContent(pkg, dragging)
+                    itemContent(pkg, dragging) { state.pressedKey == pkg }
                 }
             }
         }
