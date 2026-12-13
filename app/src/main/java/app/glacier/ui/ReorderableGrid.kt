@@ -158,6 +158,8 @@ fun SectionedReorderableGrid(
     empty: @Composable (section: GridSection) -> Unit,
     modifier: Modifier = Modifier,
     onDraggingChange: (Boolean) -> Unit = {},
+    /** Content type of an item, so the grid reuses a tile only for one of the same kind. */
+    itemContentType: (key: String) -> Any? = { "item" },
     columns: Int = 4,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     gridState: LazyGridState = rememberLazyGridState(),
@@ -228,7 +230,7 @@ fun SectionedReorderableGrid(
                     Box(Modifier.animateItem()) { empty(section) }
                 }
             }
-            items(shown, key = { it }, contentType = { "item" }) { pkg ->
+            items(shown, key = { it }, contentType = itemContentType) { pkg ->
                 val dragging = state.draggingKey == pkg
                 val interaction = remember { MutableInteractionSource() }
                 val itemModifier = if (dragging) {

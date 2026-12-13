@@ -89,6 +89,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -183,21 +184,36 @@ fun HomeScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val currentSections by rememberUpdatedState(sections)
-    // The section at the top of the grid.
-    val scrolledSection by remember(gridState) {
-        derivedStateOf { currentSections.sectionAt(gridState.firstVisibleItemIndex) }
-    }
     // A tapped chip stays selected even if the grid cannot scroll its section to the top
     // (a short last tab), until the user scrolls by hand.
     var tappedSection by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(gridState) {
         gridState.interactionSource.interactions.collect { if (it is DragInteraction.Start) tappedSection = null }
     }
-    val selectedSection = tappedSection?.takeIf { key -> sections.any { it.key == key } } ?: scrolledSection
+    // The section in view: the one at the top of the grid, or the last one once the grid is
+    // scrolled to its end (short last sections never reach the top, so they would never be
+    // selected by scrolling). Read only by the chip bar, so a change recomposes nothing else.
+    val selectedSection by remember(gridState) {
+        derivedStateOf {
+            val list = currentSections
+            tappedSection?.takeIf { key -> list.any { it.key == key } }
+                ?: if (!gridState.canScrollForward && gridState.canScrollBackward) list.lastOrNull()?.key
+                else list.sectionAt(gridState.firstVisibleItemIndex)
+        }
+    }
     val scrollToSection = { key: String ->
         tappedSection = key
         val index = sections.headerIndexOf(key)
         if (index >= 0) scope.launch { gridState.animateScrollToItem(index) }
+    }
+    val chips = remember(sections, tabs) {
+        sections.map { section ->
+            section.key to if (section.key == SHORTCUTS_SECTION) {
+                "ショートカット"
+            } else {
+                tabs.firstOrNull { it.id == section.key }?.name.orEmpty()
+            }
+        }
     }
     // The bar under the app bar takes the app bar's color, which changes once content scrolls under it.
     // overlappedFraction changes on every scroll frame; reading it directly here would recompose
@@ -205,7 +221,9 @@ fun HomeScreen(
     val scrolledUnder by remember(scrollBehavior.state) {
         derivedStateOf { scrollBehavior.state.overlappedFraction > 0.01f }
     }
-    val barColor by animateColorAsState(
+    // Read only while drawing: the color animation then redraws the bar without recomposing
+    // the app bar and every chip on each of its frames.
+    val barColor = animateColorAsState(
         if (scrolledUnder) MaterialTheme.colorScheme.surfaceContainer
         else MaterialTheme.colorScheme.surface,
         label = "barColor",
@@ -214,7 +232,7 @@ fun HomeScreen(
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            Column(Modifier.background(barColor)) {
+            Column(Modifier.drawBehind { drawRect(barColor.value) }) {
                 TopAppBar(
                     title = { Text("Glacier") },
                     scrollBehavior = scrollBehavior,
@@ -258,16 +276,10 @@ fun HomeScreen(
                         }
                     },
                 )
-                if (sections.size >= 2) {
+                if (chips.size >= 2) {
                     SectionChips(
-                        chips = sections.map { section ->
-                            section.key to if (section.key == SHORTCUTS_SECTION) {
-                                "ショートカット"
-                            } else {
-                                tabs.firstOrNull { it.id == section.key }?.name.orEmpty()
-                            }
-                        },
-                        selected = selectedSection,
+                        chips = chips,
+                        selected = { selectedSection },
                         onSelect = scrollToSection,
                     )
                 }
@@ -311,6 +323,10 @@ fun HomeScreen(
                         }
                     },
                     onItemLongPress = { menuTile = it; menuKey = it },
+                    // Dragging may auto-scroll the grid: the chip bar follows the scroll again.
+                    onDraggingChange = { if (it) tappedSection = null },
+                    // Shortcut and app tiles differ in structure: only reuse a tile for the same kind.
+                    itemContentType = { key -> if (key.startsWith(SC)) "shortcut" else "app" },
                     columns = settings.gridColumns,
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 96.dp),
                     gridState = gridState,
@@ -493,11 +509,13 @@ private fun SectionHeader(title: String, first: Boolean, spacing: Dp) {
 @Composable
 private fun SectionChips(
     chips: List<Pair<String, String>>,
-    selected: String?,
+    /** Read here, so a change of section recomposes only this bar. */
+    selected: () -> String?,
     onSelect: (String) -> Unit,
 ) {
+    val selectedKey = selected()
     val rowState = rememberLazyListState()
-    val selectedIndex = chips.indexOfFirst { it.first == selected }
+    val selectedIndex = chips.indexOfFirst { it.first == selectedKey }
     // Keep the selected chip in view as the grid scrolls through the sections.
     LaunchedEffect(selectedIndex) {
         if (selectedIndex < 0) return@LaunchedEffect
@@ -518,7 +536,7 @@ private fun SectionChips(
         ) {
             itemsIndexed(chips, key = { _, chip -> chip.first }) { _, (key, label) ->
                 FilterChip(
-                    selected = key == selected,
+                    selected = key == selectedKey,
                     onClick = { onSelect(key) },
                     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )

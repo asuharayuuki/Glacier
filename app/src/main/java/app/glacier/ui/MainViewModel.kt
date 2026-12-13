@@ -175,6 +175,9 @@ class MainViewModel(
             current.forEach { (pkg, entry) -> if (entry == null) remove(pkg) else put(pkg, entry) }
         }
         _loading.value = false
+        // Icons of the listed apps go into memory now, not one by one as the grid scrolls to them.
+        val iconPack = settings.value.iconPack
+        viewModelScope.launch(Dispatchers.IO) { IconLoader.preload(app, listed, iconPack) }
         // Opening the app also shows the status notification when listed apps are still unfrozen
         // (and removes it when everything is frozen). It reuses the states just read.
         withContext(Dispatchers.IO) { FreezeNotifier.update(app, createIfMissing = true, known = current) }

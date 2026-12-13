@@ -63,6 +63,19 @@ object IconLoader {
         return bmp
     }
 
+    /**
+     * Loads the icons of [packages] into memory, in order, so the home grid finds them there
+     * while scrolling instead of reading each one as its tile appears. Stops before the memory
+     * cache is full, so that later icons do not push out the first ones. Must be called off the main thread.
+     */
+    fun preload(context: Context, packages: List<String>, iconPack: String?) {
+        for (pkg in packages) {
+            if (cache.get(key(pkg, iconPack)) != null) continue
+            if (cache.size() >= cache.maxSize() * 3 / 4) return
+            load(context, pkg, iconPack)
+        }
+    }
+
     /** Drops every cached icon (memory and disk), e.g. when the icon pack changes. */
     fun clear(context: Context) {
         cache.evictAll()
@@ -84,9 +97,10 @@ object IconLoader {
                     names.remove(name)
                 }
             }
-            val tmp = File(file.path + ".tmp")
+            // Unique per write: the preload and a tile may store the same icon at the same time.
+            val tmp = File("${file.path}.${System.nanoTime()}.tmp")
             tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (tmp.renameTo(file)) synchronized(this) { diskNames?.add(file.name) }
+            if (tmp.renameTo(file)) synchronized(this) { diskNames?.add(file.name) } else tmp.delete()
         }
     }
 
