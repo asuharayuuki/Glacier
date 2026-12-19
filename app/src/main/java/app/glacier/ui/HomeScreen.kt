@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package app.glacier.ui
 
 import android.content.Intent
@@ -35,10 +37,10 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Bolt
@@ -56,7 +58,6 @@ import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +67,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -76,6 +79,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -217,9 +222,8 @@ fun HomeScreen(
     // The bar under the app bar takes the app bar's color, which changes once content scrolls under it.
     // The scroll position is watched outside composition and the color is read only while drawing:
     // scrolling and the color animation recompose nothing.
-    val barColors by rememberUpdatedState(
-        MaterialTheme.colorScheme.surface to MaterialTheme.colorScheme.surfaceContainer,
-    )
+    // Both opaque, so the bar never darkens as it changes.
+    val barColors by rememberUpdatedState(screenBackground to scrolledBarColor)
     val barColor = remember { Animatable(barColors.first) }
     // Read from the grid itself: an app bar scroll behavior would update its state on every scroll
     // frame and make the app bar check it each time, for an app bar that never moves.
@@ -231,10 +235,11 @@ fun HomeScreen(
     }
 
     Scaffold(
+        containerColor = screenBackground,
         topBar = {
             Column(Modifier.drawBehind { drawRect(barColor.value) }) {
                 TopAppBar(
-                    title = { Text("Glacier") },
+                    title = { Text("Glacier", style = MaterialTheme.typography.titleLargeEmphasized) },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
                         scrolledContainerColor = Color.Transparent,
@@ -299,13 +304,22 @@ fun HomeScreen(
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             // Pull down to re-read the frozen state of every app.
+            val pullState = rememberPullToRefreshState()
             PullToRefreshBox(
                 isRefreshing = refreshing,
                 onRefresh = { vm.pullRefresh() },
                 modifier = Modifier.fillMaxSize(),
+                state = pullState,
+                indicator = {
+                    PullToRefreshDefaults.LoadingIndicator(
+                        state = pullState,
+                        isRefreshing = refreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                },
             ) {
                 if (loading) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
                     return@PullToRefreshBox
                 }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -458,8 +472,8 @@ fun HomeScreen(
                         ListItem(
                             modifier = Modifier.clickable { dialog = null; onAddApps(t.id) },
                             leadingContent = { Icon(Icons.Outlined.Tab, null) },
-                            headlineContent = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        ) { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             },
@@ -670,7 +684,7 @@ private fun AppMenu(
         )
         DropdownMenuItem(
             text = { Text("ホーム画面に追加") },
-            leadingIcon = { Icon(Icons.Outlined.AddToHomeScreen, null) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, null) },
             onClick = { onDismiss(); onPin() },
         )
         otherTabs.forEach { t ->
@@ -720,7 +734,7 @@ private fun ShortcutMenu(
         )
         DropdownMenuItem(
             text = { Text("ホーム画面に追加") },
-            leadingIcon = { Icon(Icons.Outlined.AddToHomeScreen, null) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, null) },
             onClick = { onDismiss(); onPin() },
         )
         DropdownMenuItem(
@@ -747,6 +761,7 @@ private fun MenuTitle(text: String) {
 private fun RootWarning(onRetry: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,

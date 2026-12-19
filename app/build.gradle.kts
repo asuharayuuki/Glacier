@@ -46,7 +46,9 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
+    // 1.5.0 for the M3 Expressive components (segmented list items, flexible app bars, loading
+    // indicators). It needs Compose 1.12, which this BOM brings.
+    implementation("androidx.compose.material3:material3:1.5.0")
     // Google Material Design Icons for Compose (all in-app icons come from here).
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.compose.ui:ui-tooling-preview")

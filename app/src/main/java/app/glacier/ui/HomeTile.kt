@@ -113,11 +113,12 @@ fun rememberTileStyle(
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val scheme = MaterialTheme.colorScheme
+    val background = screenBackground
     val typography = MaterialTheme.typography
     val snowflakeOnLabel = rememberVectorPainter(Icons.Filled.AcUnit)
     val snowflakeOnBadge = rememberVectorPainter(Icons.Filled.AcUnit)
     val placeholderIcon = rememberVectorPainter(Icons.Outlined.Android)
-    return remember(density, measurer, scheme, typography, cellWidth, iconSize, twoLineLabel, rowSpacing, badgePosition) {
+    return remember(density, measurer, scheme, background, typography, cellWidth, iconSize, twoLineLabel, rowSpacing, badgePosition) {
         with(density) {
             val lines = if (twoLineLabel) 2 else 1
             val textStyle = typography.labelMedium.copy(color = scheme.onSurface, textAlign = TextAlign.Center)
@@ -148,7 +149,7 @@ fun rememberTileStyle(
                 colors = TileColors(
                     mark = ColorFilter.tint(scheme.primary),
                     badge = scheme.primaryContainer,
-                    badgeBorder = scheme.surface,
+                    badgeBorder = background,
                     badgeIcon = ColorFilter.tint(scheme.onPrimaryContainer),
                     placeholder = ColorFilter.tint(scheme.outline),
                     dragging = scheme.surfaceContainerHighest,

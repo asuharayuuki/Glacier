@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package app.glacier.ui
 
 import androidx.activity.compose.BackHandler
@@ -20,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Apps
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,7 +39,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -45,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -62,6 +65,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,18 +137,22 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = screenBackground,
         topBar = {
             TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
-                },
+                navigationIcon = { NavButton(back) },
                 title = { Text(if (isNew) "新しいショートカット" else "ショートカットを編集") },
                 actions = {
                     if (!isNew) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, contentDescription = "削除") }
                     }
-                    TextButton(onClick = { save() }) { Text("保存") }
+                    Button(
+                        onClick = { save() },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.padding(start = 4.dp, end = 8.dp),
+                    ) { Text("保存") }
                 },
+                colors = opaqueBarColors(),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -156,7 +165,7 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 32.dp),
         ) {
-            Box(Modifier.padding(16.dp)) {
+            GroupCard(Modifier.padding(top = 8.dp)) {
                 IconAndName(
                     icon = d.icon,
                     fallbackPackage = d.iconPackage,
@@ -167,15 +176,21 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                     namePlaceholder = d.iconPackage?.let { apps[it]?.label },
                 )
             }
+            Spacer(Modifier.height(12.dp))
             LabelCommandEditor(vm, d.id, d.labelCommand) { lc -> update { it.copy(labelCommand = lc) } }
+            Spacer(Modifier.height(12.dp))
             DisableCommandEditor(vm, d.id, d.disabledWhen) { c -> update { it.copy(disabledWhen = c) } }
 
-            Step("1. 解凍するアプリ", "実行する前に解凍します。ここのアプリは「すべて凍結」の対象にもなります。")
-            d.unfreeze.forEach { pkg ->
+            SegmentedGroup(
+                "1. 解凍するアプリ",
+                summary = "実行する前に解凍します。ここのアプリは「すべて凍結」の対象にもなります。",
+            ) {
+            d.unfreeze.forEach { pkg -> row { shapes ->
                 val entry = apps[pkg]
-                ListItem(
+                SegmentedListItem(
+                    shapes = shapes,
+                    colors = groupItemColors(),
                     leadingContent = { AppIcon(pkg, settings.iconPack, entry?.frozen == true, size = 40.dp) },
-                    headlineContent = { Text(entry?.label ?: pkg, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
                         val risk = entry?.risk
                         if (risk != null) {
@@ -190,20 +205,26 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                             Icon(Icons.Outlined.Close, contentDescription = "外す")
                         }
                     },
-                )
+                ) { Text(entry?.label ?: pkg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            } }
+            row { shapes ->
+                SegmentedListItem(
+                    onClick = { picker = EditPicker.Unfreeze },
+                    shapes = shapes,
+                    colors = groupItemColors(),
+                    leadingContent = { Icon(Icons.Outlined.Apps, null, tint = MaterialTheme.colorScheme.primary) },
+                ) {
+                    Text(
+                        if (d.unfreeze.isEmpty()) "アプリを選択" else "アプリを変更（${d.unfreeze.size}）",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = { picker = EditPicker.Unfreeze },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Icon(Icons.Outlined.Apps, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (d.unfreeze.isEmpty()) "アプリを選択" else "アプリを変更（${d.unfreeze.size}）")
             }
 
-            Step("2. 実行する内容", null)
+            Box(Modifier.padding(horizontal = 16.dp)) { GroupTitle("2. 実行する内容") }
+            GroupCard {
             FlowRow(
-                Modifier.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ActionKind.entries.forEach { kind ->
@@ -225,8 +246,7 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (val a = d.action) {
                     ShortcutAction.None -> Hint("アプリを解凍するだけで、ほかには何もしません。")
                     is ShortcutAction.Activity -> {
@@ -322,6 +342,7 @@ fun ShortcutEditScreen(vm: MainViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -470,17 +491,16 @@ private fun CommandOption(
     var preview by remember(shortcutId) { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    GroupCard(padding = 0.dp) {
     ListItem(
         modifier = Modifier.clickable { onChange(if (value == null) last else null) },
-        headlineContent = { Text(title) },
         supportingContent = { Text(summary) },
-        trailingContent = {
-            Switch(checked = value != null, onCheckedChange = { onChange(if (it) last else null) })
-        },
-    )
-    if (value == null) return
+        trailingContent = { IconSwitch(checked = value != null, onCheckedChange = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) { Text(title) }
+    if (value == null) return@GroupCard
     val set = { c: LabelCommand -> last = c; onChange(c) }
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = value.command,
             onValueChange = { set(value.copy(command = it)) },
@@ -503,6 +523,7 @@ private fun CommandOption(
                     }
                 },
                 enabled = value.command.isNotBlank() && !testing,
+                shapes = ButtonDefaults.shapes(),
             ) { Text("テスト実行") }
             Spacer(Modifier.width(12.dp))
             if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -517,26 +538,6 @@ private fun CommandOption(
         }
         Hint(hint)
     }
-}
-
-@Composable
-private fun Step(title: String, summary: String?) {
-    Column(Modifier.padding(top = 8.dp)) {
-        HorizontalDivider()
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-        )
-        if (summary != null) {
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp),
-            )
-        }
     }
 }
 
@@ -548,12 +549,11 @@ private fun Hint(text: String) {
 @Composable
 private fun RootSwitch(checked: Boolean, summary: String, onChange: (Boolean) -> Unit) {
     ListItem(
-        modifier = Modifier.clickable { onChange(!checked) },
-        headlineContent = { Text("Root で実行") },
+        modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { onChange(!checked) },
         supportingContent = { Text(summary) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-    )
+        trailingContent = { IconSwitch(checked, onCheckedChange = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) { Text("Root で実行") }
 }
 
 /** Intent extras, like `am start --es key value / --ei key 1 / --ez key true`. */
@@ -566,7 +566,10 @@ private fun ExtrasEditor(extras: List<IntentExtra>, onChange: (List<IntentExtra>
     )
     extras.forEachIndexed { index, extra ->
         val set = { e: IntentExtra -> onChange(extras.toMutableList().apply { this[index] = e }) }
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
             Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(

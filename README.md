@@ -1,6 +1,6 @@
 # Glacier
 
-Root 権限でアプリを凍結（無効化 / 一時停止）する Android アプリ。Material 3 / Jetpack Compose。
+Root 権限でアプリを凍結（無効化 / 一時停止）する Android アプリ。Material 3 Expressive / Jetpack Compose。
 
 ## 主な機能
 

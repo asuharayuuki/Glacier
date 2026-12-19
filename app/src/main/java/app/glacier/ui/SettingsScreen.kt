@@ -1,18 +1,23 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package app.glacier.ui
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.outlined.Backup
@@ -30,30 +35,32 @@ import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -72,7 +79,7 @@ import kotlin.math.roundToInt
 
 private enum class SettingsDialog { Mode, IconPack, UnfreezeAll, BadgePosition }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -103,165 +110,206 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
         }
     }
 
+    val backupName = {
+        val date = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        "glacier-backup-$date.json"
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = screenBackground,
         topBar = {
-            LargeTopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text("設定") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
-                    }
-                },
+                navigationIcon = { NavButton(onBack) },
+                colors = opaqueBarColors(),
                 scrollBehavior = scrollBehavior,
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(contentPadding = padding) {
+        LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding())) {
             item {
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                SectionHeader("状態")
-                ListItem(
-                    leadingContent = {
-                        Icon(if (root == false) Icons.Outlined.GppBad else Icons.Outlined.VerifiedUser, null)
-                    },
-                    headlineContent = { Text("Root 権限") },
-                    supportingContent = {
-                        Text(
-                            when (root) {
-                                true -> "利用できます"
-                                false -> "利用できません（Magisk / KernelSU などで許可してください）"
-                                null -> "確認中…"
+                Box(Modifier.fillMaxWidth().height(4.dp)) {
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                }
+            }
+            item {
+                SegmentedGroup("状態", first = true) {
+                    row { shapes ->
+                        SegmentedListItem(
+                            shapes = shapes,
+                            colors = groupItemColors(),
+                            leadingContent = {
+                                Icon(if (root == false) Icons.Outlined.GppBad else Icons.Outlined.VerifiedUser, null)
                             },
-                        )
-                    },
-                    trailingContent = { TextButton(onClick = { vm.checkRoot() }) { Text("再確認") } },
-                )
-
-                SectionHeader("凍結")
-                ListItem(
-                    modifier = Modifier.clickable { dialog = SettingsDialog.Mode },
-                    leadingContent = { Icon(Icons.Filled.AcUnit, null) },
-                    headlineContent = { Text("凍結方式") },
-                    supportingContent = { Text(modeLabel(settings.freezeMode)) },
-                )
-                ListItem(
-                    modifier = Modifier.clickable(enabled = !busy) { dialog = SettingsDialog.UnfreezeAll },
-                    leadingContent = { Icon(Icons.Outlined.LockOpen, null) },
-                    headlineContent = { Text("すべて解凍") },
-                    supportingContent = { Text("凍結リストのアプリと、このアプリで凍結したアプリをすべて解凍します") },
-                )
-
-                SectionHeader("外観")
-                ListItem(
-                    modifier = Modifier.clickable {
-                        vm.loadIconPacks()
-                        dialog = SettingsDialog.IconPack
-                    },
-                    leadingContent = { Icon(Icons.Outlined.Style, null) },
-                    headlineContent = { Text("アイコンパック") },
-                    supportingContent = {
-                        Text(
+                            supportingContent = {
+                                Text(
+                                    when (root) {
+                                        true -> "利用できます"
+                                        false -> "利用できません（Magisk / KernelSU などで許可してください）"
+                                        null -> "確認中…"
+                                    },
+                                )
+                            },
+                            trailingContent = { TextButton(onClick = { vm.checkRoot() }) { Text("再確認") } },
+                        ) { Text("Root 権限") }
+                    }
+                }
+            }
+            item {
+                SegmentedGroup("凍結") {
+                    row { shapes ->
+                        ClickItem(shapes, Icons.Filled.AcUnit, "凍結方式", modeLabel(settings.freezeMode)) {
+                            dialog = SettingsDialog.Mode
+                        }
+                    }
+                    row { shapes ->
+                        ClickItem(
+                            shapes,
+                            Icons.Outlined.LockOpen,
+                            "すべて解凍",
+                            "凍結リストのアプリと、このアプリで凍結したアプリをすべて解凍します",
+                            enabled = !busy,
+                        ) { dialog = SettingsDialog.UnfreezeAll }
+                    }
+                }
+            }
+            item {
+                SegmentedGroup("外観") {
+                    row { shapes ->
+                        ClickItem(
+                            shapes,
+                            Icons.Outlined.Style,
+                            "アイコンパック",
                             settings.iconPack?.let { p -> packs.firstOrNull { it.packageName == p }?.label ?: p }
                                 ?: "システムのアイコン",
+                        ) {
+                            vm.loadIconPacks()
+                            dialog = SettingsDialog.IconPack
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        row { shapes ->
+                            SwitchItem(
+                                shapes = shapes,
+                                icon = Icons.Outlined.ColorLens,
+                                title = "ダイナミックカラー",
+                                summary = "壁紙の色をテーマに使用します",
+                                checked = settings.dynamicColor,
+                                onChange = vm::setDynamicColor,
+                            )
+                        }
+                    }
+                    row { shapes ->
+                        SliderItem(
+                            shapes = shapes,
+                            icon = Icons.Outlined.PhotoSizeSelectLarge,
+                            title = "アイコンのサイズ",
+                            value = settings.iconSize,
+                            range = Settings.ICON_SIZE_RANGE,
+                            step = Settings.ICON_SIZE_STEP,
+                            label = { if (it == Settings.DEFAULT_ICON_SIZE) "$it dp（標準）" else "$it dp" },
+                            onChange = vm::setIconSize,
                         )
-                    },
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    SwitchItem(
-                        icon = Icons.Outlined.ColorLens,
-                        title = "ダイナミックカラー",
-                        summary = "壁紙の色をテーマに使用します",
-                        checked = settings.dynamicColor,
-                        onChange = vm::setDynamicColor,
-                    )
+                    }
+                    row { shapes ->
+                        SliderItem(
+                            shapes = shapes,
+                            icon = Icons.Outlined.GridView,
+                            title = "1列あたりの個数",
+                            value = settings.gridColumns,
+                            range = Settings.GRID_COLUMNS_RANGE,
+                            step = 1,
+                            label = { if (it == Settings.DEFAULT_GRID_COLUMNS) "横に $it 個（標準）" else "横に $it 個" },
+                            onChange = vm::setGridColumns,
+                        )
+                    }
+                    row { shapes ->
+                        ClickItem(shapes, Icons.Filled.AcUnit, "凍結マークの位置", badgeLabel(settings.badgePosition)) {
+                            dialog = SettingsDialog.BadgePosition
+                        }
+                    }
+                    row { shapes ->
+                        SwitchItem(
+                            shapes = shapes,
+                            icon = Icons.AutoMirrored.Outlined.WrapText,
+                            title = "アプリ名を2行で表示",
+                            summary = "長いアプリ名を省略せず、2行まで表示します",
+                            checked = settings.twoLineLabels,
+                            onChange = vm::setTwoLineLabels,
+                        )
+                    }
+                    row { shapes ->
+                        SliderItem(
+                            shapes = shapes,
+                            icon = Icons.Outlined.Height,
+                            title = "アプリ同士の縦の間隔",
+                            value = settings.rowSpacing,
+                            range = Settings.ROW_SPACING_RANGE,
+                            step = Settings.ROW_SPACING_STEP,
+                            label = { if (it == Settings.DEFAULT_ROW_SPACING) "$it dp（標準）" else "$it dp" },
+                            onChange = vm::setRowSpacing,
+                        )
+                    }
+                    row { shapes ->
+                        SliderItem(
+                            shapes = shapes,
+                            icon = Icons.Outlined.HorizontalRule,
+                            title = "区切り線の上の余白",
+                            value = settings.sectionSpacing,
+                            range = Settings.SECTION_SPACING_RANGE,
+                            step = Settings.SECTION_SPACING_STEP,
+                            label = { if (it == Settings.DEFAULT_SECTION_SPACING) "$it dp（標準）" else "$it dp" },
+                            onChange = vm::setSectionSpacing,
+                        )
+                    }
                 }
-                SliderItem(
-                    icon = Icons.Outlined.PhotoSizeSelectLarge,
-                    title = "アイコンのサイズ",
-                    value = settings.iconSize,
-                    range = Settings.ICON_SIZE_RANGE,
-                    step = Settings.ICON_SIZE_STEP,
-                    label = { if (it == Settings.DEFAULT_ICON_SIZE) "$it dp（標準）" else "$it dp" },
-                    onChange = vm::setIconSize,
-                )
-                SliderItem(
-                    icon = Icons.Outlined.GridView,
-                    title = "1列あたりの個数",
-                    value = settings.gridColumns,
-                    range = Settings.GRID_COLUMNS_RANGE,
-                    step = 1,
-                    label = { if (it == Settings.DEFAULT_GRID_COLUMNS) "横に $it 個（標準）" else "横に $it 個" },
-                    onChange = vm::setGridColumns,
-                )
-                ListItem(
-                    modifier = Modifier.clickable { dialog = SettingsDialog.BadgePosition },
-                    leadingContent = { Icon(Icons.Filled.AcUnit, null) },
-                    headlineContent = { Text("凍結マークの位置") },
-                    supportingContent = { Text(badgeLabel(settings.badgePosition)) },
-                )
-                SwitchItem(
-                    icon = Icons.AutoMirrored.Outlined.WrapText,
-                    title = "アプリ名を2行で表示",
-                    summary = "長いアプリ名を省略せず、2行まで表示します",
-                    checked = settings.twoLineLabels,
-                    onChange = vm::setTwoLineLabels,
-                )
-                SliderItem(
-                    icon = Icons.Outlined.Height,
-                    title = "アプリ同士の縦の間隔",
-                    value = settings.rowSpacing,
-                    range = Settings.ROW_SPACING_RANGE,
-                    step = Settings.ROW_SPACING_STEP,
-                    label = { if (it == Settings.DEFAULT_ROW_SPACING) "$it dp（標準）" else "$it dp" },
-                    onChange = vm::setRowSpacing,
-                )
-                SliderItem(
-                    icon = Icons.Outlined.HorizontalRule,
-                    title = "区切り線の上の余白",
-                    value = settings.sectionSpacing,
-                    range = Settings.SECTION_SPACING_RANGE,
-                    step = Settings.SECTION_SPACING_STEP,
-                    label = { if (it == Settings.DEFAULT_SECTION_SPACING) "$it dp（標準）" else "$it dp" },
-                    onChange = vm::setSectionSpacing,
-                )
-
-                SectionHeader("動作")
-                SwitchItem(
-                    icon = Icons.Outlined.PowerSettingsNew,
-                    title = "バックグラウンドでプロセスを終了",
-                    summary = "通知が表示されていないときは、画面を閉じるとプロセスを完全に終了します",
-                    checked = settings.exitInBackground,
-                    onChange = vm::setExitInBackground,
-                )
-
-                SectionHeader("バックアップ")
-                ListItem(
-                    modifier = Modifier.clickable {
-                        val date = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                        exportLauncher.launch("glacier-backup-$date.json")
-                    },
-                    leadingContent = { Icon(Icons.Outlined.Backup, null) },
-                    headlineContent = { Text("バックアップ") },
-                    supportingContent = { Text("タブ・ショートカット・設定をファイルに保存します") },
-                )
-                ListItem(
-                    modifier = Modifier.clickable {
-                        importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*"))
-                    },
-                    leadingContent = { Icon(Icons.Outlined.Restore, null) },
-                    headlineContent = { Text("復元") },
-                    supportingContent = { Text("バックアップファイルを読み込み、今のタブ・ショートカット・設定を置き換えます") },
-                )
-
-                SectionHeader("情報")
-                ListItem(
-                    leadingContent = { Icon(Icons.Outlined.Info, null) },
-                    headlineContent = { Text("Glacier") },
-                    supportingContent = { Text("バージョン $version") },
-                )
             }
+            item {
+                SegmentedGroup("動作") {
+                    row { shapes ->
+                        SwitchItem(
+                            shapes = shapes,
+                            icon = Icons.Outlined.PowerSettingsNew,
+                            title = "バックグラウンドでプロセスを終了",
+                            summary = "通知が表示されていないときは、画面を閉じるとプロセスを完全に終了します",
+                            checked = settings.exitInBackground,
+                            onChange = vm::setExitInBackground,
+                        )
+                    }
+                }
+            }
+            item {
+                SegmentedGroup("バックアップ") {
+                    row { shapes ->
+                        ClickItem(shapes, Icons.Outlined.Backup, "バックアップ", "タブ・ショートカット・設定をファイルに保存します") {
+                            exportLauncher.launch(backupName())
+                        }
+                    }
+                    row { shapes ->
+                        ClickItem(
+                            shapes,
+                            Icons.Outlined.Restore,
+                            "復元",
+                            "バックアップファイルを読み込み、今のタブ・ショートカット・設定を置き換えます",
+                        ) { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*")) }
+                    }
+                }
+            }
+            item {
+                SegmentedGroup("情報") {
+                    row { shapes ->
+                        SegmentedListItem(
+                            shapes = shapes,
+                            colors = groupItemColors(),
+                            leadingContent = { Icon(Icons.Outlined.Info, null) },
+                            supportingContent = { Text("バージョン $version") },
+                        ) { Text("Glacier") }
+                    }
+                }
+            }
+            item { Spacer(Modifier.navigationBarsPadding().height(24.dp)) }
         }
     }
 
@@ -332,38 +380,48 @@ private fun badgeLabel(pos: BadgePosition) = when (pos) {
 }
 
 @Composable
-private fun SectionHeader(text: String) {
-    Column {
-        HorizontalDivider(Modifier.padding(top = 8.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-        )
-    }
+private fun ClickItem(
+    shapes: ListItemShapes,
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = shapes,
+        enabled = enabled,
+        colors = groupItemColors(),
+        leadingContent = { Icon(icon, null) },
+        supportingContent = { Text(summary) },
+    ) { Text(title) }
 }
 
 @Composable
 private fun SwitchItem(
+    shapes: ListItemShapes,
     icon: ImageVector,
     title: String,
     summary: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
-    ListItem(
-        modifier = Modifier.clickable { onChange(!checked) },
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onChange,
+        shapes = shapes,
+        colors = groupItemColors(),
         leadingContent = { Icon(icon, null) },
-        headlineContent = { Text(title) },
         supportingContent = { Text(summary) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-    )
+        trailingContent = { IconSwitch(checked, onCheckedChange = null) },
+    ) { Text(title) }
 }
 
 /** A setting chosen with a stepped slider; saved when the finger is lifted. */
 @Composable
 private fun SliderItem(
+    shapes: ListItemShapes,
     icon: ImageVector,
     title: String,
     value: Int,
@@ -372,24 +430,26 @@ private fun SliderItem(
     label: (Int) -> String,
     onChange: (Int) -> Unit,
 ) {
-    var current by remember(value) { mutableFloatStateOf(value.toFloat()) }
-    val shown = current.roundToInt()
-    ListItem(
+    val state = remember(value, range, step) {
+        SliderState(value.toFloat(), (range.last - range.first) / step - 1, range.first.toFloat()..range.last.toFloat())
+    }
+    val shown = state.value.roundToInt()
+    SegmentedListItem(
+        shapes = shapes,
+        colors = groupItemColors(),
         leadingContent = { Icon(icon, null) },
-        headlineContent = { Text(title) },
         supportingContent = {
             Column {
                 Text(label(shown))
                 Slider(
-                    value = current,
-                    onValueChange = { current = it },
+                    state = state,
+                    onValueChange = { state.value = it },
+                    // Saved when the finger is lifted, not on every step.
                     onValueChangeFinished = { if (shown != value) onChange(shown) },
-                    valueRange = range.first.toFloat()..range.last.toFloat(),
-                    steps = (range.last - range.first) / step - 1,
                 )
             }
         },
-    )
+    ) { Text(title) }
 }
 
 @Composable
@@ -414,8 +474,8 @@ private fun <T> ChoiceDialog(
                             onClick = { onSelect(value) },
                         ),
                         leadingContent = { RadioButton(selected = value == selected, onClick = null) },
-                        headlineContent = { Text(label) },
-                    )
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    ) { Text(label) }
                 }
                 if (footer != null) {
                     item {

@@ -1,7 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package app.glacier.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SortByAlpha
@@ -36,25 +35,16 @@ import java.text.DateFormat
 import java.util.Date
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Android
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -122,13 +112,11 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
     val shown = rememberFiltered(all, keys, query, { it.isSystem == showSystem }, showSystem)
 
     Scaffold(
+        containerColor = screenBackground,
         topBar = {
             TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
-                    }
-                },
+                colors = opaqueBarColors(),
+                navigationIcon = { NavButton(onBack) },
                 title = {
                     Column {
                         Text("アプリを追加")
@@ -170,42 +158,16 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text("アプリ名・パッケージ名で検索") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "クリア")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = CircleShape,
+            SearchField(query, { query = it }, "アプリ名・パッケージ名で検索")
+            ConnectedToggle(
+                labels = listOf("ユーザー（$userCount）", "システム（${all.size - userCount}）"),
+                selected = if (showSystem) 1 else 0,
+                onSelect = { showSystem = it == 1 },
             )
-            SingleChoiceSegmentedButtonRow(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                SegmentedButton(
-                    selected = !showSystem,
-                    onClick = { showSystem = false },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    icon = { SegmentedButtonDefaults.Icon(!showSystem) { Icon(Icons.Outlined.Person, null, Modifier.size(18.dp)) } },
-                ) { Text("ユーザー（$userCount）") }
-                SegmentedButton(
-                    selected = showSystem,
-                    onClick = { showSystem = true },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    icon = { SegmentedButtonDefaults.Icon(showSystem) { Icon(Icons.Outlined.Android, null, Modifier.size(18.dp)) } },
-                ) { Text("システム（${all.size - userCount}）") }
-            }
 
             when {
                 !catalogReady -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    LoadingIndicator()
                 }
                 shown.isEmpty() -> Column(
                     Modifier.fillMaxSize(),
@@ -220,14 +182,15 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
                     )
                     Text("該当するアプリがありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else -> LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                    items(shown, key = { it.packageName }) { entry ->
+                else -> LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
+                    segmentedItems(shown, key = { it.packageName }) { entry, shapes ->
                         val checked = entry.packageName in selection
                         val toggle = {
                             selection = if (checked) selection - entry.packageName else selection + entry.packageName
                         }
-                        ListItem(
-                            modifier = Modifier.clickable(onClick = toggle),
+                        SegmentedListItem(
+                            onClick = toggle,
+                            shapes = shapes,
                             leadingContent = {
                                 AppIcon(entry.packageName, settings.iconPack, entry.frozen, size = 42.dp)
                             },
@@ -250,9 +213,6 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
                                     }
                                 }
                             },
-                            headlineContent = {
-                                Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
                             supportingContent = { Column {
                                 if (entry.risk != null) {
                                     Tag(Icons.Outlined.Warning, "凍結注意: ${entry.risk}", MaterialTheme.colorScheme.error)
@@ -265,12 +225,11 @@ fun AddAppsScreen(vm: MainViewModel, targetTabId: String?, onBack: () -> Unit) {
                                 Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             } },
                             trailingContent = { Checkbox(checked = checked, onCheckedChange = { toggle() }) },
-                            colors = if (entry.frozen) {
-                                ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-                            } else {
-                                ListItemDefaults.colors()
-                            },
-                        )
+                            // Frozen apps sit a step back from the others.
+                            colors = groupItemColors(
+                                if (entry.frozen) MaterialTheme.colorScheme.surfaceContainerLow else groupContainer,
+                            ),
+                        ) { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }

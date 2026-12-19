@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package app.glacier.notify
 
 import android.content.Intent
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
@@ -136,6 +139,7 @@ class UnfrozenAppsActivity : ComponentActivity() {
                                     }
                                 },
                                 enabled = !busy,
+                                shapes = ButtonDefaults.shapes(),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     // Keeps the button's width while the spinner shows.

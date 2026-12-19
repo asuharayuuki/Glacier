@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package app.glacier.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,23 +31,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -131,39 +132,21 @@ private fun FullScreenDialog(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = screenBackground) {
             Scaffold(
+                containerColor = screenBackground,
                 topBar = {
                     TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "閉じる") }
-                        },
+                        navigationIcon = { NavButton(onDismiss, Icons.Outlined.Close, "閉じる") },
                         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         actions = { actions() },
+                        colors = opaqueBarColors(),
                     )
                 },
                 content = content,
             )
         }
     }
-}
-
-@Composable
-private fun SearchField(query: String, onChange: (String) -> Unit, placeholder: String) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        placeholder = { Text(placeholder) },
-        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-        trailingIcon = {
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, contentDescription = "クリア") }
-            }
-        },
-        singleLine = true,
-        shape = CircleShape,
-    )
 }
 
 @Composable
@@ -226,23 +209,16 @@ fun AppPickerDialog(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             SearchField(query, { query = it }, "アプリ名・パッケージ名で検索")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                SegmentedButton(
-                    selected = !showSystem,
-                    onClick = { showSystem = false },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                ) { Text("ユーザー") }
-                SegmentedButton(
-                    selected = showSystem,
-                    onClick = { showSystem = true },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                ) { Text("システム") }
-            }
+            ConnectedToggle(
+                labels = listOf("ユーザー", "システム"),
+                selected = if (showSystem) 1 else 0,
+                onSelect = { showSystem = it == 1 },
+            )
             when {
-                !catalogReady -> Centered { CircularProgressIndicator() }
+                !catalogReady -> Centered { LoadingIndicator() }
                 shown.isEmpty() -> Centered { Text("該当するアプリがありません", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(shown, key = { it.packageName }) { entry ->
+                    segmentedItems(shown, key = { it.packageName }) { entry, shapes ->
                         val checked = entry.packageName in selection
                         val toggle = {
                             if (multiSelect) {
@@ -251,17 +227,18 @@ fun AppPickerDialog(
                                 onConfirm(listOf(entry.packageName))
                             }
                         }
-                        ListItem(
-                            modifier = Modifier.clickable(onClick = toggle),
+                        SegmentedListItem(
+                            onClick = toggle,
+                            shapes = shapes,
+                            colors = groupItemColors(),
                             leadingContent = { AppIcon(entry.packageName, settings.iconPack, entry.frozen, size = 40.dp) },
-                            headlineContent = { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(entry.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             trailingContent = if (multiSelect) {
                                 { Checkbox(checked = checked, onCheckedChange = { toggle() }) }
                             } else {
                                 null
                             },
-                        )
+                        ) { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
@@ -287,23 +264,25 @@ fun ActivityPickerDialog(
             SearchField(query, { query = it }, "名前・クラス名で検索")
             val items = list
             when {
-                items == null -> Centered { CircularProgressIndicator() }
+                items == null -> Centered { LoadingIndicator() }
                 items.isEmpty() -> Centered {
                     Text("アクティビティが見つかりません", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(
+                    segmentedItems(
                         items.filter { q.isEmpty() || it.label.lowercase().contains(q) || it.className.lowercase().contains(q) },
                         key = { it.className },
-                    ) { a ->
-                        ListItem(
-                            modifier = Modifier.clickable { onPick(a) },
+                    ) { a, shapes ->
+                        SegmentedListItem(
+                            onClick = { onPick(a) },
+                            shapes = shapes,
+                            colors = groupItemColors(),
                             overlineContent = when {
                                 a.launcher -> { { Text("ランチャー", color = MaterialTheme.colorScheme.primary) } }
                                 !a.exported -> { { Text("非公開（Root が必要）", color = MaterialTheme.colorScheme.tertiary) } }
                                 else -> null
                             },
-                            headlineContent = { Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            content = { Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = {
                                 Text(
                                     a.className.removePrefix(packageName),
@@ -336,7 +315,7 @@ fun IconPickerDialog(
     var tab by rememberSaveable { mutableStateOf(0) }
     FullScreenDialog(title = "アイコンを選択", onDismiss = onDismiss) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            PrimaryTabRow(selectedTabIndex = tab) {
+            PrimaryTabRow(selectedTabIndex = tab, containerColor = screenBackground) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("アプリ") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("アイコンパック") })
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("ファイル") })
@@ -366,26 +345,30 @@ private fun AppIconTab(
         SearchField(query, { query = it }, "アプリ名・パッケージ名で検索")
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "auto") {
-                ListItem(
-                    modifier = Modifier.clickable { onPick(IconSpec.Auto) },
-                    leadingContent = {
-                        if (fallbackPackage != null) {
-                            ShortcutIconImage(IconSpec.Auto, fallbackPackage, iconPack, 40.dp)
-                        } else {
-                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(40.dp).padding(8.dp))
-                        }
-                    },
-                    headlineContent = { Text("自動") },
-                    supportingContent = { Text(autoLabel) },
-                )
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SegmentedListItem(
+                        onClick = { onPick(IconSpec.Auto) },
+                        shapes = ListItemDefaults.segmentedShapes(0, shown.size + 1),
+                        colors = groupItemColors(),
+                        leadingContent = {
+                            if (fallbackPackage != null) {
+                                ShortcutIconImage(IconSpec.Auto, fallbackPackage, iconPack, 40.dp)
+                            } else {
+                                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(40.dp).padding(8.dp))
+                            }
+                        },
+                        supportingContent = { Text(autoLabel) },
+                    ) { Text("自動") }
+                }
             }
-            items(shown, key = { it.packageName }) { entry ->
-                ListItem(
-                    modifier = Modifier.clickable { onPick(IconSpec.App(entry.packageName)) },
+            segmentedItems(shown, key = { it.packageName }, offset = 1, total = shown.size + 1) { entry, shapes ->
+                SegmentedListItem(
+                    onClick = { onPick(IconSpec.App(entry.packageName)) },
+                    shapes = shapes,
+                    colors = groupItemColors(),
                     leadingContent = { AppIcon(entry.packageName, iconPack, frozen = false, size = 40.dp) },
-                    headlineContent = { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text(entry.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
+                ) { Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
     }
@@ -416,7 +399,7 @@ private fun FileIconTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FilledTonalButton(onClick = { openImage.launch(arrayOf("image/*")) }, enabled = !importing) {
+        FilledTonalButton(onClick = { openImage.launch(arrayOf("image/*")) }, enabled = !importing, shapes = ButtonDefaults.shapes()) {
             Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("画像ファイルを選択")
@@ -459,7 +442,7 @@ private fun IconPackTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
         SearchField(query, { query = it }, "アイコン名で検索")
         val list = names
         when {
-            list == null -> Centered { CircularProgressIndicator() }
+            list == null -> Centered { LoadingIndicator() }
             list.isEmpty() -> Centered {
                 Text("このアイコンパックからアイコンを読み込めませんでした", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
