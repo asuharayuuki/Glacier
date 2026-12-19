@@ -13,7 +13,6 @@ import androidx.core.content.ContextCompat
 import app.glacier.GlacierApp
 import app.glacier.data.AppEntry
 import app.glacier.R
-import app.glacier.ui.MainActivity
 
 /**
  * The status notification shown after launching an app: lists the apps of the freeze lists
@@ -45,17 +44,24 @@ object FreezeNotifier {
     fun cancel(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
 
     /**
+     * The apps of the freeze lists that are not frozen, in list order. [known]: states the caller
+     * has just read, so they are not read a second time. Must be called off the main thread.
+     */
+    fun unfrozenApps(context: Context, known: Map<String, AppEntry?>? = null): List<AppEntry> {
+        val app = GlacierApp.get(context)
+        return app.store.allListedPackages()
+            .mapNotNull { pkg -> if (known != null && pkg in known) known[pkg] else app.apps.load(pkg) }
+            .filterNot { it.frozen }
+    }
+
+    /**
      * Refreshes the notification. Only posts a new one when [createIfMissing] (after a launch);
      * otherwise it only updates an existing one, and removes it when nothing is unfrozen.
      * Must be called off the main thread.
      */
     fun update(context: Context, createIfMissing: Boolean = false, known: Map<String, AppEntry?>? = null) {
         if (!createIfMissing && !isShowing(context)) return
-        val app = GlacierApp.get(context)
-        // [known]: states the caller has just read, so they are not read a second time.
-        val unfrozen = app.store.allListedPackages()
-            .mapNotNull { pkg -> if (known != null && pkg in known) known[pkg] else app.apps.load(pkg) }
-            .filterNot { it.frozen }
+        val unfrozen = unfrozenApps(context, known)
         if (unfrozen.isEmpty()) {
             cancel(context)
             return
@@ -71,9 +77,10 @@ object FreezeNotifier {
             style.setSummaryText(context.getString(R.string.notif_more, unfrozen.size - MAX_LINES))
         }
 
+        // Tapping the notification opens a dialog listing these apps, each with a freeze button.
         val open = PendingIntent.getActivity(
             context, 0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(context, UnfrozenAppsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 

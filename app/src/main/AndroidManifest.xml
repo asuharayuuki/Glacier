@@ -36,6 +36,15 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Glacier.Invisible" />
 
+        <!-- Opened by tapping the status notification: a dialog over the current screen. -->
+        <activity
+            android:name=".notify.UnfrozenAppsActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Glacier.Invisible" />
+
         <receiver
             android:name=".notify.NotificationActionReceiver"
             android:exported="false" />
