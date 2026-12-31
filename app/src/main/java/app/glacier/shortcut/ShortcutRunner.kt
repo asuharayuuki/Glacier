@@ -19,7 +19,7 @@ object ShortcutRunner {
     private val userId: Int get() = android.os.Process.myUid() / 100_000
 
     /**
-     * [context] starts activities in the non-root case; it must be in the foreground
+     * [context] starts activities in the non-root case; Glacier must be in the foreground then
      * (the home screen, or the activity a pinned shortcut opened).
      */
     suspend fun run(context: Context, shortcut: GlacierShortcut): OpResult {

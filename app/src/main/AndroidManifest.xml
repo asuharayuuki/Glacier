@@ -27,9 +27,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Opened by pinned home-screen shortcuts; the launcher starts it on Glacier's behalf. -->
+        <!-- Opened by pinned home-screen shortcuts; the launcher starts it on Glacier's behalf.
+             Shows nothing, so it handles every configuration change by staying: recreating it
+             (e.g. on rotation) would take it off the foreground before it started its target. -->
         <activity
             android:name=".shortcut.ShortcutActivity"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
