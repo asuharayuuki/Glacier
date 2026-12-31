@@ -196,14 +196,14 @@ internal object ShortcutJson {
 
     private fun commandFrom(o: JSONObject) = LabelCommand(o.optString("command"), o.optBoolean("root", true))
 
-    private fun iconJson(i: IconSpec) = when (i) {
+    fun iconJson(i: IconSpec) = when (i) {
         IconSpec.Auto -> JSONObject().put("type", "auto")
         is IconSpec.App -> JSONObject().put("type", "app").put("package", i.packageName)
         is IconSpec.Pack -> JSONObject().put("type", "pack").put("pack", i.pack).put("drawable", i.drawable)
         is IconSpec.File -> JSONObject().put("type", "file").put("name", i.name)
     }
 
-    private fun iconFrom(o: JSONObject): IconSpec = when (o.optString("type")) {
+    fun iconFrom(o: JSONObject): IconSpec = when (o.optString("type")) {
         "app" -> IconSpec.App(o.getString("package"))
         "pack" -> IconSpec.Pack(o.getString("pack"), o.getString("drawable"))
         "file" -> IconSpec.File(o.getString("name"))

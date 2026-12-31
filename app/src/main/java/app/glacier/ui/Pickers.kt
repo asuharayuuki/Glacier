@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,10 +78,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.data.ActivityItem
 import app.glacier.data.AppEntry
 import app.glacier.data.IconSpec
+import app.glacier.data.ShortcutJson
 import app.glacier.shortcut.ShortcutIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** Keeps the full list of installed apps loaded and up to date while the calling screen is shown. */
 @Composable
@@ -480,13 +483,19 @@ private fun PackIconCell(pack: String, name: String, onClick: () -> Unit) {
     }
 }
 
+/** Keeps a picked icon when Glacier's process ends in the background. */
+private val IconSpecSaver = Saver<IconSpec, String>(
+    save = { ShortcutJson.iconJson(it).toString() },
+    restore = { ShortcutJson.iconFrom(JSONObject(it)) },
+)
+
 /** Name and icon for pinning an app to the home screen. */
 @Composable
 fun PinAppDialog(vm: MainViewModel, entry: AppEntry, onDismiss: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf(entry.label) }
-    var icon by remember { mutableStateOf<IconSpec>(IconSpec.Auto) }
-    var picking by remember { mutableStateOf(false) }
+    var icon by rememberSaveable(stateSaver = IconSpecSaver) { mutableStateOf<IconSpec>(IconSpec.Auto) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("ホーム画面に追加") },

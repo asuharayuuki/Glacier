@@ -121,7 +121,6 @@ private sealed interface HomeDialog {
     data class DeleteTab(val tab: FreezeTab) : HomeDialog
     /** "アプリを追加" from the top menu with several tabs: which tab to add to. */
     data object ChooseTab : HomeDialog
-    data class PinApp(val pkg: String) : HomeDialog
     data class DeleteShortcut(val shortcut: GlacierShortcut) : HomeDialog
 }
 
@@ -154,6 +153,9 @@ fun HomeScreen(
     val context = LocalContext.current
 
     var dialog by remember { mutableStateOf<HomeDialog?>(null) }
+    // The app being pinned. Saveable, unlike the other dialogs: picking an image file opens another
+    // app, and Glacier's process may end meanwhile.
+    var pinPackage by rememberSaveable { mutableStateOf<String?>(null) }
     var menuKey by remember { mutableStateOf<String?>(null) }
     // The tile whose menu is open or closing: only that tile composes a menu at all
     // (kept after closing so the close animation still plays).
@@ -402,7 +404,7 @@ fun HomeScreen(
                             onToggleFreeze = {
                                 if (!entry.frozen && entry.risk != null) riskConfirm = entry else vm.toggleFreeze(key)
                             },
-                            onPin = { dialog = HomeDialog.PinApp(key) },
+                            onPin = { pinPackage = key },
                             onMove = { if (tab != null) vm.moveToTab(tab.id, it.id, key) },
                             onRemove = { if (tab != null) vm.removeFromTab(tab.id, key) },
                             onInfo = {
@@ -439,6 +441,8 @@ fun HomeScreen(
             onDismiss = { manageTabs = false },
         )
     }
+
+    pinPackage?.let { apps[it] }?.let { PinAppDialog(vm, it, onDismiss = { pinPackage = null }) }
 
     when (val d = dialog) {
         HomeDialog.AddTab -> NameDialog(
@@ -479,9 +483,6 @@ fun HomeScreen(
             },
             confirmButton = { TextButton(onClick = { dialog = null }) { Text("キャンセル") } },
         )
-        is HomeDialog.PinApp -> {
-            apps[d.pkg]?.let { PinAppDialog(vm, it, onDismiss = { dialog = null }) }
-        }
         is HomeDialog.DeleteShortcut -> AlertDialog(
             onDismissRequest = { dialog = null },
             icon = { Icon(Icons.Outlined.Delete, null) },
