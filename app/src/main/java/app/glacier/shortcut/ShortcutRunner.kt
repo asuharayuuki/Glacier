@@ -3,6 +3,7 @@ package app.glacier.shortcut
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import app.glacier.GlacierApp
 import app.glacier.data.GlacierShortcut
 import app.glacier.data.ShortcutAction
@@ -47,9 +48,8 @@ object ShortcutRunner {
     private suspend fun start(context: Context, intent: Intent, root: Boolean): OpResult {
         if (root) {
             // As root, `am start` also opens activities that are not exported.
-            val uri = intent.toUri(Intent.URI_INTENT_SCHEME)
             val r = withContext(Dispatchers.IO) {
-                RootShell.run("am start --user $userId ${RootShell.quote(uri)}")
+                RootShell.run("am start --user $userId ${amArguments(intent)}")
             }
             val error = (r.stdout + "\n" + r.stderr).lineSequence()
                 .firstOrNull { it.startsWith("Error") || it.contains("Exception") }
@@ -70,6 +70,36 @@ object ShortcutRunner {
         } catch (e: Exception) {
             OpResult.Failure(e.message ?: "起動に失敗しました")
         }
+    }
+
+    /**
+     * [intent] as arguments of `am start`. An intent URI cannot say "no action": parsing one without
+     * it gives ACTION_VIEW. So an activity without an action is passed as options instead, except
+     * with a double extra before Android 13, whose `am` has no option for it.
+     */
+    internal fun amArguments(intent: Intent): String {
+        val component = intent.component
+        val extras = intent.extras
+        @Suppress("DEPRECATION")
+        val values = extras?.keySet().orEmpty().map { it to extras?.get(it) }
+        if (component == null || intent.action != null ||
+            Build.VERSION.SDK_INT < 33 && values.any { it.second is Double }
+        ) return RootShell.quote(intent.toUri(Intent.URI_INTENT_SCHEME))
+
+        val args = mutableListOf("-n", component.flattenToString(), "-f", intent.flags.toString())
+        intent.dataString?.let { args += listOf("-d", it) }
+        for ((key, value) in values) {
+            val option = when (value) {
+                is Int -> "--ei"
+                is Long -> "--el"
+                is Float -> "--ef"
+                is Double -> "--ed"
+                is Boolean -> "--ez"
+                else -> "--es"
+            }
+            args += listOf(option, key, value.toString())
+        }
+        return args.joinToString(" ", transform = RootShell::quote)
     }
 
     /** Runs the command; its output (or error) is reported as a toast. */
