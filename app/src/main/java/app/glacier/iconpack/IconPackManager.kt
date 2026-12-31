@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
+import app.glacier.GlacierApp
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 
@@ -30,6 +31,8 @@ object IconPackManager {
 
     class LoadedPack(
         val packageName: String,
+        /** [app.glacier.data.AppRepository.versionOf] the pack when it was parsed. */
+        val version: Int,
         val resources: Resources,
         private val byComponent: Map<String, String>,
         private val byPackage: Map<String, String>,
@@ -63,8 +66,9 @@ object IconPackManager {
     /** Returns the parsed pack, caching the last one. Must be called off the main thread. */
     @Synchronized
     fun get(context: Context, packName: String): LoadedPack? {
-        loaded?.let { if (it.packageName == packName) return it }
-        val pack = runCatching { load(context, packName) }.getOrNull()
+        val version = GlacierApp.get(context).apps.run { versionOf(packageInfo(packName)) }
+        loaded?.let { if (it.packageName == packName && it.version == version) return it }
+        val pack = runCatching { load(context, packName, version) }.getOrNull()
         loaded = pack
         return pack
     }
@@ -125,7 +129,7 @@ object IconPackManager {
     }
 
     @SuppressLint("DiscouragedApi")
-    private fun load(context: Context, packName: String): LoadedPack? {
+    private fun load(context: Context, packName: String, version: Int): LoadedPack? {
         val res = context.packageManager.getResourcesForApplication(packName)
         val parser: XmlPullParser = run {
             val xmlId = res.getIdentifier("appfilter", "xml", packName)
@@ -156,6 +160,6 @@ object IconPackManager {
             }
             event = parser.next()
         }
-        return LoadedPack(packName, res, byComponent, byPackage)
+        return LoadedPack(packName, version, res, byComponent, byPackage)
     }
 }

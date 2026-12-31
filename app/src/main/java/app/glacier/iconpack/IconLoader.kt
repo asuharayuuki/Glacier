@@ -7,6 +7,7 @@ import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
 import app.glacier.GlacierApp
 import java.io.File
+import java.util.Objects
 
 /**
  * Loads app icons (from the selected icon pack when it has one) and caches them
@@ -38,9 +39,13 @@ object IconLoader {
         cache.get(key)?.let { return it }
 
         val app = GlacierApp.get(context)
-        val info = app.apps.applicationInfo(pkg)
-        // The APK path changes when the app is updated, which invalidates the stored icon.
-        val version = (info?.sourceDir ?: "").hashCode()
+        val pkgInfo = app.apps.packageInfo(pkg)
+        val info = pkgInfo?.applicationInfo
+        // An update of the app or of the icon pack invalidates the stored icon.
+        val version = Objects.hash(
+            app.apps.versionOf(pkgInfo),
+            iconPack?.let { app.apps.versionOf(app.apps.packageInfo(it)) },
+        )
         val diskFile = File(dir(context), "${fileStem(pkg, iconPack)}$version.png")
 
         runCatching { BitmapFactory.decodeFile(diskFile.path) }.getOrNull()?.let {

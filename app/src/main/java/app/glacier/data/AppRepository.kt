@@ -8,9 +8,11 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.AtomicFile
+import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Objects
 import java.util.concurrent.ConcurrentHashMap
 
 data class AppEntry(
@@ -55,7 +57,10 @@ class AppRepository(private val context: Context) {
             .associate { it.packageName to toEntry(it) }
     }
 
-    fun load(pkg: String): AppEntry? = runCatching {
+    fun load(pkg: String): AppEntry? =
+        packageInfo(pkg)?.takeIf { it.applicationInfo != null }?.let(::toEntry)
+
+    fun packageInfo(pkg: String): PackageInfo? = runCatching {
         val flags = PackageManager.MATCH_DISABLED_COMPONENTS.toLong()
         if (Build.VERSION.SDK_INT >= 33) {
             pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags))
@@ -63,7 +68,15 @@ class AppRepository(private val context: Context) {
             @Suppress("DEPRECATION")
             pm.getPackageInfo(pkg, flags.toInt())
         }
-    }.getOrNull()?.takeIf { it.applicationInfo != null }?.let(::toEntry)
+    }.getOrNull()
+
+    /**
+     * A number that changes when the package is updated, for cache keys; 0 if it is not installed.
+     * The APK path alone is not enough: it stays the same for apps on the system partition.
+     */
+    fun versionOf(info: PackageInfo?): Int = if (info == null) 0 else Objects.hash(
+        info.applicationInfo?.sourceDir, info.lastUpdateTime, PackageInfoCompat.getLongVersionCode(info),
+    )
 
     fun isFrozen(pkg: String): Boolean = applicationInfo(pkg)?.let(::isFrozen) ?: false
 
@@ -193,8 +206,9 @@ class AppRepository(private val context: Context) {
 
     private fun toEntry(pkgInfo: PackageInfo): AppEntry {
         val info = pkgInfo.applicationInfo!!
-        // The APK path changes when an app is updated, so it is a cheap cache key for the label.
-        val updated = (info.sourceDir ?: "").hashCode().toLong()
+        // The label changes with an update of the app or with the system language.
+        val languages = context.resources.configuration.locales.toLanguageTags()
+        val updated = Objects.hash(versionOf(pkgInfo), languages).toLong()
         val cached = labelCache[info.packageName]
         val label = if (cached != null && cached.first == updated) {
             cached.second
