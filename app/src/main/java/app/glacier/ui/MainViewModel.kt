@@ -462,7 +462,7 @@ class MainViewModel(
     fun renameTab(id: String, name: String) { if (name.isNotBlank()) store.renameTab(id, name) }
     fun deleteTab(id: String) = store.deleteTab(id)
     fun moveTab(id: String, delta: Int) = store.moveTab(id, delta)
-    fun reorder(tabId: String, packages: List<String>) = store.setTabPackages(tabId, packages)
+    fun reorder(tabId: String, packages: List<String>) = store.reorderTab(tabId, packages)
     fun removeFromTab(tabId: String, pkg: String) = store.removeFromTab(tabId, pkg)
     fun moveToTab(fromId: String, toId: String, pkg: String) = store.moveToTab(fromId, toId, pkg)
 

@@ -136,8 +136,17 @@ class FreezeStore(context: Context) {
         if (_tabs.value.none { it.id == _selectedTab.value }) selectTab(_tabs.value.first().id)
     }
 
-    fun setTabPackages(id: String, packages: List<String>) = updateTabs { list ->
-        list.map { if (it.id == id) it.copy(packages = packages.distinct()) else it }
+    /**
+     * Reorders the packages of tab [id] to follow [order]. Ones not in it (apps not installed now,
+     * which the home grid does not show) keep their place.
+     */
+    fun reorderTab(id: String, order: List<String>) = updateTabs { list ->
+        list.map { tab ->
+            if (tab.id != id) return@map tab
+            val moved = order.filter { it in tab.packages }.distinct()
+            val next = moved.iterator()
+            tab.copy(packages = tab.packages.map { if (it in moved) next.next() else it })
+        }
     }
 
     /**
