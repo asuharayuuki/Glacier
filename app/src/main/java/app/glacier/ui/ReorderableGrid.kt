@@ -161,7 +161,8 @@ private class GridDragState(val grid: LazyGridState) {
         val to = list.indexOf(target.key as String)
         if (from < 0 || to < 0) return
         // Keep the scroll position when the first visible item takes part in the move.
-        if (from == grid.firstVisibleItemIndex || to == grid.firstVisibleItemIndex) {
+        // ([from] and [to] count within the section, the grid's index from its very first header.)
+        if (start + from == grid.firstVisibleItemIndex || start + to == grid.firstVisibleItemIndex) {
             grid.requestScrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
         }
         override = list.toMutableList().apply { add(to, removeAt(from)) }
