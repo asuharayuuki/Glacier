@@ -2,7 +2,9 @@
 
 package app.glacier.ui
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -376,6 +378,16 @@ private fun AppIconTab(
     }
 }
 
+const val NO_FILE_PICKER = "ファイルを選ぶアプリを開けません。「ファイル」アプリを凍結している場合は解凍してください"
+
+/** Launches a system file picker; false if there is none, e.g. because it is frozen. */
+fun <I> ActivityResultLauncher<I>.tryLaunch(input: I): Boolean = try {
+    launch(input)
+    true
+} catch (e: ActivityNotFoundException) {
+    false
+}
+
 /** Picks an image file; Glacier keeps its own copy, so the original may be deleted afterwards. */
 @Composable
 private fun FileIconTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
@@ -404,7 +416,11 @@ private fun FileIconTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FilledTonalButton(onClick = { openImage.launch(arrayOf("image/*")) }, enabled = !importing, shapes = ButtonDefaults.shapes()) {
+        FilledTonalButton(
+            onClick = { error = if (openImage.tryLaunch(arrayOf("image/*"))) null else NO_FILE_PICKER },
+            enabled = !importing,
+            shapes = ButtonDefaults.shapes(),
+        ) {
             Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("画像ファイルを選択")

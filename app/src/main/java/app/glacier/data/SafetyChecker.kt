@@ -21,6 +21,8 @@ object SafetyChecker {
         "com.android.shell" to "シェル（adb / Root コマンド）",
         "com.android.packageinstaller" to "パッケージインストーラー",
         "com.google.android.packageinstaller" to "パッケージインストーラー",
+        "com.android.documentsui" to "ファイルの選択画面（バックアップと復元ができなくなります）",
+        "com.google.android.documentsui" to "ファイルの選択画面（バックアップと復元ができなくなります）",
         "com.android.permissioncontroller" to "権限管理",
         "com.google.android.permissioncontroller" to "権限管理",
         "com.android.providers.settings" to "システム設定の保存",

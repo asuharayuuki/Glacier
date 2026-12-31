@@ -114,6 +114,8 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
         }
     }
 
+    val reportNoPicker = { scope.launch { snackbar.showSnackbar(NO_FILE_PICKER) } }
+
     val backupName = {
         val date = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         "glacier-backup-$date.json"
@@ -288,7 +290,7 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                 SegmentedGroup("バックアップ") {
                     row { shapes ->
                         ClickItem(shapes, Icons.Outlined.Backup, "バックアップ", "タブ・ショートカット・設定をファイルに保存します") {
-                            exportLauncher.launch(backupName())
+                            if (!exportLauncher.tryLaunch(backupName())) reportNoPicker()
                         }
                     }
                     row { shapes ->
@@ -297,7 +299,10 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                             Icons.Outlined.Restore,
                             "復元",
                             "バックアップファイルを読み込み、今のタブ・ショートカット・設定を置き換えます",
-                        ) { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*")) }
+                        ) {
+                            val types = arrayOf("application/json", "application/octet-stream", "text/*")
+                            if (!importLauncher.tryLaunch(types)) reportNoPicker()
+                        }
                     }
                 }
             }
