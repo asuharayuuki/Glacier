@@ -96,13 +96,12 @@ fun UsesCatalog(vm: MainViewModel) {
 fun rememberShortcutIcon(spec: IconSpec, fallbackPackage: String?, iconPack: String?): ImageBitmap? {
     val context = LocalContext.current
     val cached = remember(spec, fallbackPackage, iconPack) { ShortcutIcons.cached(spec, fallbackPackage, iconPack) }
-    val bitmap: ImageBitmap? by produceState(
-        initialValue = remember(cached) { cached?.asImageBitmap() },
-        spec, fallbackPackage, iconPack,
-    ) {
+    // Keyed like [cached] (produceState would keep showing the previous icon when the keys change).
+    var bitmap by remember(spec, fallbackPackage, iconPack) { mutableStateOf(cached?.asImageBitmap()) }
+    LaunchedEffect(spec, fallbackPackage, iconPack) {
         val loaded = withContext(Dispatchers.IO) { ShortcutIcons.load(context, spec, fallbackPackage, iconPack) }
         // Usually the cached bitmap already shown: no new image, no recomposition while scrolling.
-        if (loaded !== cached) value = loaded.asImageBitmap()
+        if (loaded !== cached) bitmap = loaded.asImageBitmap()
     }
     return bitmap
 }
