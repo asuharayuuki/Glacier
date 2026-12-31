@@ -11,6 +11,19 @@
     <string name="dialog_open_app">Glacier を開く</string>
     <string name="toast_frozen">%1$s を凍結しました</string>
     <string name="toast_frozen_count">%1$d 件のアプリを凍結しました</string>
+    <string name="toast_unfrozen">%1$s を解凍しました</string>
+    <string name="toast_unfrozen_count">%1$d 件のアプリを解凍しました</string>
+    <string name="toast_nothing_frozen">解凍するアプリがありません</string>
     <string name="toast_nothing">凍結するアプリがありません</string>
     <string name="toast_root_failed">Root 権限で実行できませんでした</string>
+    <!-- Tiles as the system's tile editor lists them before they are added. -->
+    <string name="tile_open">Glacier を開く</string>
+    <string name="tile_1">Glacier タイル 1</string>
+    <string name="tile_2">Glacier タイル 2</string>
+    <string name="tile_3">Glacier タイル 3</string>
+    <string name="tile_4">Glacier タイル 4</string>
+    <string name="tile_5">Glacier タイル 5</string>
+    <string name="tile_6">Glacier タイル 6</string>
+    <string name="tile_7">Glacier タイル 7</string>
+    <string name="tile_8">Glacier タイル 8</string>
 </resources>

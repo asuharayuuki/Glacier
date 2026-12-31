@@ -67,6 +67,8 @@ data class Backup(
     val shortcuts: List<GlacierShortcut>,
     /** PNGs of icons picked from files ([IconSpec.File]), by stored name. */
     val icons: Map<String, ByteArray> = emptyMap(),
+    /** Null in backups made before there were tiles: restoring one keeps the current tiles. */
+    val tiles: List<QuickTile>? = null,
 ) {
     /** Every shell command the shortcuts bring along, to be shown before restoring. */
     val commands: List<BackupCommand>
@@ -211,6 +213,29 @@ class FreezeStore(context: Context) {
         prefs.edit { putString(KEY_SHORTCUTS, ShortcutJson.write(_shortcuts.value)) }
     }
 
+    // ---- quick settings tiles ----
+
+    private val _tiles = MutableStateFlow(TileJson.read(prefs.getString(KEY_TILES, null)))
+    val tiles: StateFlow<List<QuickTile>> = _tiles.asStateFlow()
+
+    fun tile(slot: Int): QuickTile? = _tiles.value.firstOrNull { it.slot == slot }
+
+    /** Adds [tile], or replaces the one in its slot. */
+    fun saveTile(tile: QuickTile) =
+        updateTiles { list -> (list.filterNot { it.slot == tile.slot } + tile).sortedBy { it.slot } }
+
+    fun deleteTile(slot: Int) = updateTiles { list -> list.filterNot { it.slot == slot } }
+
+    private fun updateTiles(transform: (List<QuickTile>) -> List<QuickTile>) {
+        _tiles.update(transform)
+        prefs.edit { putString(KEY_TILES, TileJson.toArray(_tiles.value).toString()) }
+    }
+
+    /** Names of the stored icon files that shortcuts and tiles use. */
+    fun usedIconFiles(): Set<String> = (_shortcuts.value.map { it.icon } + _tiles.value.map { it.icon })
+        .mapNotNull { (it as? IconSpec.File)?.name }
+        .toSet()
+
     // ---- settings ----
 
     fun updateSettings(transform: (Settings) -> Settings) {
@@ -311,7 +336,7 @@ class FreezeStore(context: Context) {
 
     // ---- backup ----
 
-    /** Tabs, shortcuts and settings as a JSON document. */
+    /** Tabs, shortcuts, tiles and settings as a JSON document. */
     /** [iconData] gives the PNG of an icon picked from a file, so the backup carries it. */
     fun exportBackup(iconData: (String) -> ByteArray?): String = JSONObject()
         .put("format", BACKUP_FORMAT)
@@ -319,8 +344,9 @@ class FreezeStore(context: Context) {
         .put("settings", settingsToJson(_settings.value))
         .put("tabs", tabsToJson(_tabs.value))
         .put("shortcuts", ShortcutJson.toArray(_shortcuts.value))
+        .put("tiles", TileJson.toArray(_tiles.value))
         .put("icons", JSONObject().apply {
-            _shortcuts.value.mapNotNull { (it.icon as? IconSpec.File)?.name }.distinct().forEach { name ->
+            usedIconFiles().forEach { name ->
                 iconData(name)?.let { put(name, Base64.encodeToString(it, Base64.NO_WRAP)) }
             }
         })
@@ -345,14 +371,16 @@ class FreezeStore(context: Context) {
                     runCatching { name to Base64.decode(icons.getString(name), Base64.DEFAULT) }.getOrNull()
                 }.toMap()
             } ?: emptyMap(),
+            tiles = o.optJSONArray("tiles")?.let(TileJson::fromArray),
         )
     }
 
-    /** Replaces every tab, shortcut and setting with the backup's. */
+    /** Replaces every tab, shortcut, tile and setting with the backup's. */
     fun restore(backup: Backup) {
         updateTabs { backup.tabs }
         selectTab(backup.tabs.first().id)
         updateShortcuts { backup.shortcuts }
+        backup.tiles?.let { tiles -> updateTiles { tiles } }
         updateSettings { backup.settings }
     }
 
@@ -384,6 +412,7 @@ class FreezeStore(context: Context) {
         const val BACKUP_VERSION = 1
         const val KEY_TABS = "tabs"
         const val KEY_SHORTCUTS = "shortcuts"
+        const val KEY_TILES = "tiles"
         const val KEY_SELECTED = "selected_tab"
         const val KEY_MODE = "freeze_mode"
         const val KEY_ICON_PACK = "icon_pack"

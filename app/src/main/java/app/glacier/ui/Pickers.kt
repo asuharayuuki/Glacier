@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -71,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -82,6 +84,7 @@ import app.glacier.data.AppEntry
 import app.glacier.data.IconSpec
 import app.glacier.data.ShortcutJson
 import app.glacier.shortcut.ShortcutIcons
+import app.glacier.tile.TileSymbols
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -305,7 +308,7 @@ fun ActivityPickerDialog(
 
 /**
  * Picks a shortcut icon: automatic (the app it opens), any installed app's icon,
- * or any icon of an installed icon pack.
+ * any icon of an installed icon pack or an image file; with [symbols] also the single-color ones for tiles.
  */
 @Composable
 fun IconPickerDialog(
@@ -314,20 +317,56 @@ fun IconPickerDialog(
     fallbackPackage: String?,
     onDismiss: () -> Unit,
     onPick: (IconSpec) -> Unit,
+    symbols: Boolean = false,
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
     FullScreenDialog(title = "アイコンを選択", onDismiss = onDismiss) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            val tabs = remember(symbols) { IconTab.entries.filter { symbols || it != IconTab.Symbols } }
             PrimaryTabRow(selectedTabIndex = tab, containerColor = screenBackground) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("アプリ") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("アイコンパック") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("ファイル") })
+                tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t.label, maxLines = 1) }) }
             }
-            when (tab) {
-                0 -> AppIconTab(vm, autoLabel, fallbackPackage, settings.iconPack, onPick)
-                1 -> IconPackTab(vm, onPick)
-                else -> FileIconTab(vm, onPick)
+            when (tabs[tab]) {
+                IconTab.Symbols -> SymbolTab(onPick)
+                IconTab.Apps -> AppIconTab(vm, autoLabel, fallbackPackage, settings.iconPack, onPick)
+                IconTab.Packs -> IconPackTab(vm, onPick)
+                IconTab.Files -> FileIconTab(vm, onPick)
+            }
+        }
+    }
+}
+
+private enum class IconTab(val label: String) {
+    Symbols("記号"),
+    Apps("アプリ"),
+    Packs("パック"),
+    Files("ファイル"),
+}
+
+@Composable
+private fun SymbolTab(onPick: (IconSpec) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(64.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp)) {
+                SegmentedListItem(
+                    onClick = { onPick(IconSpec.Auto) },
+                    shapes = ListItemDefaults.segmentedShapes(0, 1),
+                    colors = groupItemColors(),
+                    leadingContent = { Icon(Icons.Outlined.AutoAwesome, null) },
+                    supportingContent = { Text("機能に合わせたアイコンにします") },
+                ) { Text("自動") }
+            }
+        }
+        items(TileSymbols.all, key = { it.name }) { symbol ->
+            Box(
+                Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable { onPick(IconSpec.Symbol(symbol.name)) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(symbol.drawable), contentDescription = symbol.label, modifier = Modifier.size(32.dp))
             }
         }
     }

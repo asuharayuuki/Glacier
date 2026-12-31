@@ -2,10 +2,13 @@ package app.glacier.shortcut
 
 import android.content.Context
 import androidx.core.content.edit
+import app.glacier.GlacierApp
 import app.glacier.data.FreezeStore
 import app.glacier.data.GlacierShortcut
 import app.glacier.data.LabelCommand
+import app.glacier.data.TileAction
 import app.glacier.root.RootShell
+import app.glacier.tile.QuickTiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +94,12 @@ class ShortcutLabels(private val context: Context, private val store: FreezeStor
                         )
                     }
                 }
+                // So do the tiles that run them.
+                val ids = changed.map { it.id }.toSet()
+                QuickTiles.refresh(
+                    GlacierApp.get(context),
+                    store.tiles.value.filter { (it.action as? TileAction.Shortcut)?.id in ids },
+                )
             }
         } finally {
             if (ids == null) fullRefresh.unlock()

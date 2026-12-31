@@ -1,12 +1,15 @@
 package app.glacier.ui
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.glacier.GlacierApp
+import app.glacier.R
 import app.glacier.data.ActivityItem
 import app.glacier.data.AppEntry
 import app.glacier.data.Backup
@@ -18,6 +21,7 @@ import app.glacier.data.AppSort
 import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
 import app.glacier.data.FreezeTab
+import app.glacier.data.QuickTile
 import app.glacier.data.Settings
 import app.glacier.freeze.OpResult
 import app.glacier.iconpack.IconLoader
@@ -29,6 +33,8 @@ import app.glacier.shortcut.CustomIcons
 import app.glacier.shortcut.LauncherShortcuts
 import app.glacier.shortcut.ShortcutIcons
 import app.glacier.shortcut.ShortcutRunner
+import app.glacier.tile.QuickTiles
+import app.glacier.tile.TileIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -126,6 +132,8 @@ class MainViewModel(
 
     init {
         checkRoot()
+        // Normally in step already; not after Android restored Glacier's data on a new device.
+        viewModelScope.launch(Dispatchers.IO) { QuickTiles.sync(app) }
         // Freezes done outside this screen (e.g. from the notification) update the list too.
         viewModelScope.launch {
             freezer.changes.collect { refreshPackages(it) }
@@ -308,11 +316,10 @@ class MainViewModel(
         return name?.let { IconSpec.File(it) }
     }
 
-    /** Deletes icon files no shortcut (nor the open editor) uses any more. */
+    /** Deletes icon files no shortcut or tile (nor the open shortcut editor) uses any more. */
     private fun cleanupIcons() {
-        val keep = (store.shortcuts.value + listOfNotNull(_draft.value, draftOriginal))
-            .mapNotNull { (it.icon as? IconSpec.File)?.name }
-            .toSet()
+        val keep = store.usedIconFiles() +
+            listOfNotNull(_draft.value, draftOriginal).mapNotNull { (it.icon as? IconSpec.File)?.name }
         viewModelScope.launch(Dispatchers.IO) { CustomIcons.cleanup(app, keep) }
     }
 
@@ -332,6 +339,7 @@ class MainViewModel(
         viewModelScope.launch {
             val icon = withContext(Dispatchers.IO) { shortcutIcon(saved) }
             LauncherShortcuts.update(app, saved, icon, app.labels.displayName(saved))
+            QuickTiles.refresh(app)
             if (saved.hasChecks) app.labels.refresh(listOf(saved.id))
         }
         return null
@@ -348,6 +356,7 @@ class MainViewModel(
         app.labels.forget(id)
         if (_draft.value?.id == id) setDraft(null)
         cleanupIcons()
+        QuickTiles.refresh(app)
     }
 
     fun reorderShortcuts(ids: List<String>) = store.setShortcutOrder(ids)
@@ -376,6 +385,54 @@ class MainViewModel(
         val label = name.trim().ifEmpty { _apps.value[pkg]?.label ?: pkg }
         val bmp = withContext(Dispatchers.IO) { ShortcutIcons.load(app, icon, pkg, settings.value.iconPack) }
         reportPin(LauncherShortcuts.pinApp(app, pkg, label, bmp))
+    }
+
+    // ---- quick settings tiles ----
+
+    val tiles: StateFlow<List<QuickTile>> = store.tiles
+
+    /** A tile in the first free slot, or null when all are taken. */
+    fun newTile(): QuickTile? =
+        (1..QuickTile.MAX_TILES).firstOrNull { store.tile(it) == null }?.let { QuickTile(slot = it) }
+
+    /** The name and icon [tile] shows in the panel. */
+    suspend fun tileLook(tile: QuickTile): Pair<String, Bitmap> =
+        withContext(Dispatchers.IO) { QuickTiles.label(app, tile) to TileIcons.load(app, tile) }
+
+    /** The name of an app that [apps] may lack, as the full list is loaded only when needed. */
+    suspend fun appLabel(pkg: String): String =
+        apps.value[pkg]?.label ?: withContext(Dispatchers.IO) { app.apps.load(pkg)?.label } ?: pkg
+
+    /** Saves [tile]; a new one is offered to be put into the panel right away. */
+    fun saveTile(tile: QuickTile) {
+        val isNew = store.tile(tile.slot) == null
+        store.saveTile(tile)
+        cleanupIcons()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { QuickTiles.sync(app) }
+            if (isNew && QuickTiles.canRequestAdd) addTileToPanel(tile) else QuickTiles.refresh(app, listOf(tile))
+        }
+    }
+
+    fun deleteTile(slot: Int) {
+        store.deleteTile(slot)
+        cleanupIcons()
+        viewModelScope.launch(Dispatchers.IO) { QuickTiles.sync(app) }
+    }
+
+    /** The tile editor closed without saving: an image picked in it is not needed. */
+    fun discardTile() = cleanupIcons()
+
+    /** Asks to put [tile] (null: the one that opens Glacier) into the panel. From Android 13. */
+    fun addTileToPanel(tile: QuickTile?) = viewModelScope.launch {
+        if (Build.VERSION.SDK_INT < 33) return@launch
+        val (label, icon) = tileLook(tile ?: QuickTile(slot = 0))
+        QuickTiles.requestAdd(
+            app,
+            if (tile != null) QuickTiles.component(app, tile.slot) else QuickTiles.openGlacier(app),
+            if (tile != null) label else app.getString(R.string.tile_open),
+            icon,
+        ) { _messages.trySend(it) }
     }
 
     suspend fun activities(pkg: String): List<ActivityItem> =
@@ -420,6 +477,8 @@ class MainViewModel(
         }
         withContext(Dispatchers.IO) {
             backup.shortcuts.forEach { s -> LauncherShortcuts.update(app, s, shortcutIcon(s), app.labels.displayName(s)) }
+            QuickTiles.sync(app)
+            QuickTiles.refresh(app)
         }
         refresh()
         _messages.send("バックアップから復元しました")
@@ -500,6 +559,7 @@ class MainViewModel(
     fun setIconPack(pkg: String?) = viewModelScope.launch {
         withContext(Dispatchers.IO) { IconLoader.clear(app) }
         store.updateSettings { it.copy(iconPack = pkg) }
+        QuickTiles.refresh(app)
     }
 
     fun loadIconPacks() = viewModelScope.launch {

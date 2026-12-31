@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.annotation.StringRes
 import app.glacier.GlacierApp
 import app.glacier.R
 import app.glacier.freeze.OpResult
@@ -13,7 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Handles the notification actions. Runs only for the duration of each broadcast. */
+/** Handles the notification actions and the tiles that freeze or unfreeze everything. Runs only for the duration of each broadcast. */
 class NotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -23,7 +24,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 when (intent.action) {
-                    ACTION_FREEZE_ALL -> report(context, app.freezer.freezeAllListed())
+                    ACTION_FREEZE_ALL -> report(context, app.freezer.freezeAllListed(), Texts.FREEZE)
+                    ACTION_UNFREEZE_ALL -> report(context, app.freezer.unfreezeAll(), Texts.UNFREEZE)
                     ACTION_CLOSE -> FreezeNotifier.cancel(context)
                     ACTION_DISMISSED -> Unit
                 }
@@ -34,16 +36,21 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun report(context: Context, result: OpResult) {
+    private enum class Texts(@param:StringRes val one: Int, @param:StringRes val many: Int, @param:StringRes val none: Int) {
+        FREEZE(R.string.toast_frozen, R.string.toast_frozen_count, R.string.toast_nothing),
+        UNFREEZE(R.string.toast_unfrozen, R.string.toast_unfrozen_count, R.string.toast_nothing_frozen),
+    }
+
+    private suspend fun report(context: Context, result: OpResult, texts: Texts) {
         val app = GlacierApp.get(context)
         val text = when (result) {
             is OpResult.Success -> {
                 val label = result.packages.singleOrNull()?.let { app.apps.load(it)?.label }
-                val done = if (label != null) context.getString(R.string.toast_frozen, label)
-                else context.getString(R.string.toast_frozen_count, result.count)
+                val done = if (label != null) context.getString(texts.one, label)
+                else context.getString(texts.many, result.count)
                 listOfNotNull(done, result.failure).joinToString("。")
             }
-            OpResult.NothingToDo -> context.getString(R.string.toast_nothing)
+            OpResult.NothingToDo -> context.getString(texts.none)
             is OpResult.Failure -> context.getString(R.string.toast_root_failed)
         }
         val partial = result is OpResult.Success && result.failure != null
@@ -53,6 +60,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_FREEZE_ALL = "app.glacier.action.FREEZE_ALL"
+        const val ACTION_UNFREEZE_ALL = "app.glacier.action.UNFREEZE_ALL"
         const val ACTION_CLOSE = "app.glacier.action.CLOSE"
         const val ACTION_DISMISSED = "app.glacier.action.DISMISSED"
 

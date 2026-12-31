@@ -9,6 +9,7 @@ import app.glacier.R
 import app.glacier.data.IconSpec
 import app.glacier.iconpack.IconLoader
 import app.glacier.iconpack.IconPackManager
+import app.glacier.tile.TileSymbols
 
 /** Renders shortcut icons ([IconSpec]) to bitmaps, for the home grid and for pinned shortcuts. */
 object ShortcutIcons {
@@ -28,6 +29,7 @@ object ShortcutIcons {
         is IconSpec.App -> IconLoader.cached(spec.packageName, iconPack)
         is IconSpec.Pack -> packCache.get(packKey(spec.pack, spec.drawable))
         is IconSpec.File -> packCache.get(fileKey(spec.name))
+        is IconSpec.Symbol -> null
     }
 
     /**
@@ -40,6 +42,8 @@ object ShortcutIcons {
             is IconSpec.App -> IconLoader.load(context, spec.packageName, iconPack)
             is IconSpec.Pack -> loadPackIcon(context, spec.pack, spec.drawable)
             is IconSpec.File -> loadFileIcon(context, spec.name)
+            is IconSpec.Symbol -> TileSymbols.drawable(spec.name)
+                ?.let { ContextCompat.getDrawable(context, it)?.toBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888) }
         }
         return bmp ?: default(context)
     }

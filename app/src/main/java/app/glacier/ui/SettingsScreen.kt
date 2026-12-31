@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ColorLens
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.GppBad
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Height
@@ -85,7 +86,7 @@ private enum class SettingsDialog { Mode, IconPack, UnfreezeAll, BadgePosition }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onTiles: () -> Unit, onBack: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val root by vm.root.collectAsStateWithLifecycle()
     val packs by vm.iconPacks.collectAsStateWithLifecycle()
@@ -275,6 +276,15 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
             item {
                 SegmentedGroup("動作") {
                     row { shapes ->
+                        ClickItem(
+                            shapes,
+                            Icons.Outlined.DashboardCustomize,
+                            "クイック設定タイル",
+                            "機能・テキスト・アイコンを選んでタイルを作ります",
+                            onClick = onTiles,
+                        )
+                    }
+                    row { shapes ->
                         SwitchItem(
                             shapes = shapes,
                             icon = Icons.Outlined.PowerSettingsNew,
@@ -289,7 +299,7 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
             item {
                 SegmentedGroup("バックアップ") {
                     row { shapes ->
-                        ClickItem(shapes, Icons.Outlined.Backup, "バックアップ", "タブ・ショートカット・設定をファイルに保存します") {
+                        ClickItem(shapes, Icons.Outlined.Backup, "バックアップ", "タブ・ショートカット・タイル・設定をファイルに保存します") {
                             if (!exportLauncher.tryLaunch(backupName())) reportNoPicker()
                         }
                     }
@@ -298,7 +308,7 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
                             shapes,
                             Icons.Outlined.Restore,
                             "復元",
-                            "バックアップファイルを読み込み、今のタブ・ショートカット・設定を置き換えます",
+                            "バックアップファイルを読み込み、今のタブ・ショートカット・タイル・設定を置き換えます",
                         ) {
                             val types = arrayOf("application/json", "application/octet-stream", "text/*")
                             if (!importLauncher.tryLaunch(types)) reportNoPicker()
@@ -330,7 +340,8 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        "タブ ${backup.tabs.size} 件・ショートカット ${backup.shortcuts.size} 件と設定で、" +
+                        "タブ ${backup.tabs.size} 件・ショートカット ${backup.shortcuts.size} 件" +
+                            backup.tiles?.let { "・タイル ${it.size} 件" }.orEmpty() + "と設定で、" +
                             "今の内容を置き換えます。アプリの凍結状態は変わりません。",
                     )
                     BackupCommands(remember(backup) { backup.commands })
