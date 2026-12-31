@@ -381,13 +381,16 @@ private fun AppIconTab(
 private fun FileIconTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
+    // Shown here: a snackbar of the screen below would be hidden by this full-screen dialog.
+    var error by remember { mutableStateOf<String?>(null) }
     val openImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             importing = true
+            error = null
             scope.launch {
                 val icon = vm.importIcon(uri)
                 importing = false
-                if (icon != null) onPick(icon)
+                if (icon != null) onPick(icon) else error = "画像を読み込めませんでした"
             }
         }
     }
@@ -407,6 +410,7 @@ private fun FileIconTab(vm: MainViewModel, onPick: (IconSpec) -> Unit) {
             Text("画像ファイルを選択")
         }
         if (importing) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
     }
 }
 

@@ -302,10 +302,9 @@ class MainViewModel(
     private fun readDraft(key: String): GlacierShortcut? =
         savedState.get<String>(key)?.let { ShortcutJson.read(it).firstOrNull() }
 
-    /** Copies an image file as an icon; null (with a message) if it cannot be read as an image. */
+    /** Copies an image file as an icon; null if it cannot be read as an image (the caller says so). */
     suspend fun importIcon(uri: Uri): IconSpec.File? {
         val name = withContext(Dispatchers.IO) { CustomIcons.import(app, uri) }
-        if (name == null) _messages.send("画像を読み込めませんでした")
         return name?.let { IconSpec.File(it) }
     }
 
