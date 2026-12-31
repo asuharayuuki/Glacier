@@ -83,6 +83,7 @@ class FreezeManager(
         val restored = infos.map { it.packageName }.filterNot { apps.isFrozen(it) }
         store.updateFrozenByApp(remove = restored)
         _changes.tryEmit(infos.map { it.packageName }.toSet())
+        if (restored.isNotEmpty()) FreezeNotifier.update(context, createIfMissing = true)
         when {
             restored.isNotEmpty() -> OpResult.Success(
                 restored,

@@ -55,7 +55,8 @@ object FreezeNotifier {
     }
 
     /**
-     * Refreshes the notification. Only posts a new one when [createIfMissing] (after a launch);
+     * Refreshes the notification. Only posts a new one when [createIfMissing] (after a launch
+     * or an unfreeze);
      * otherwise it only updates an existing one, and removes it when nothing is unfrozen.
      * Must be called off the main thread.
      */
