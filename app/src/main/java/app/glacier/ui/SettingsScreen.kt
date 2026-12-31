@@ -481,8 +481,12 @@ private fun SliderItem(
                 Slider(
                     state = state,
                     onValueChange = { state.value = it },
-                    // Saved when the finger is lifted, not on every step.
-                    onValueChangeFinished = { if (shown != value) onChange(shown) },
+                    // Saved when the finger is lifted, not on every step. Read from the state: a tap
+                    // changes the value and finishes before [shown] is recomposed.
+                    onValueChangeFinished = {
+                        val picked = state.value.roundToInt()
+                        if (picked != value) onChange(picked)
+                    },
                 )
             }
         },
