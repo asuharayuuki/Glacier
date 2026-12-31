@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.filled.AcUnit
@@ -65,9 +67,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glacier.data.Backup
+import app.glacier.data.BackupCommand
 import app.glacier.data.BadgePosition
 import app.glacier.data.FreezeMode
 import app.glacier.data.Settings
@@ -319,10 +323,13 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
             icon = { Icon(Icons.Outlined.Restore, null) },
             title = { Text("バックアップから復元") },
             text = {
-                Text(
-                    "タブ ${backup.tabs.size} 件・ショートカット ${backup.shortcuts.size} 件と設定で、" +
-                        "今の内容を置き換えます。アプリの凍結状態は変わりません。",
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "タブ ${backup.tabs.size} 件・ショートカット ${backup.shortcuts.size} 件と設定で、" +
+                            "今の内容を置き換えます。アプリの凍結状態は変わりません。",
+                    )
+                    BackupCommands(remember(backup) { backup.commands })
+                }
             },
             confirmButton = {
                 TextButton(onClick = { vm.restoreBackup(backup); pendingRestore = null }) { Text("復元") }
@@ -366,6 +373,36 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onBack: () ->
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("キャンセル") } },
         )
         null -> Unit
+    }
+}
+
+/**
+ * The shell commands a backup contains. Names and disable conditions run right after restoring,
+ * possibly as root, so they are shown in full before the user agrees to it.
+ */
+@Composable
+private fun BackupCommands(commands: List<BackupCommand>) {
+    if (commands.isEmpty()) return
+    val automatic = commands.count { it.kind != BackupCommand.Kind.RUN }
+    Text(
+        "シェルコマンドが ${commands.size} 件含まれています（うち Root で実行: ${commands.count { it.root }} 件）。" +
+            (if (automatic > 0) "そのうち $automatic 件は、復元した直後と、アプリを開くたびに自動で実行されます。" else "") +
+            "内容を確認し、信頼できるバックアップだけを復元してください。",
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+    commands.forEach { c ->
+        val kind = when (c.kind) {
+            BackupCommand.Kind.LABEL -> "名前（自動で実行）"
+            BackupCommand.Kind.DISABLED -> "無効にする条件（自動で実行）"
+            BackupCommand.Kind.RUN -> "タップしたときに実行"
+        }
+        Text(
+            "${c.shortcutName.ifBlank { "名前なし" }} ・ $kind" + if (c.root) " ・ Root" else "",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(c.command, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
     }
 }
 

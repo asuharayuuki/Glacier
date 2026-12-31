@@ -67,7 +67,23 @@ data class Backup(
     val shortcuts: List<GlacierShortcut>,
     /** PNGs of icons picked from files ([IconSpec.File]), by stored name. */
     val icons: Map<String, ByteArray> = emptyMap(),
-)
+) {
+    /** Every shell command the shortcuts bring along, to be shown before restoring. */
+    val commands: List<BackupCommand>
+        get() = shortcuts.flatMap { s ->
+            listOfNotNull(
+                s.labelCommand?.let { BackupCommand(s.name, BackupCommand.Kind.LABEL, it.command, it.root) },
+                s.disabledWhen?.let { BackupCommand(s.name, BackupCommand.Kind.DISABLED, it.command, it.root) },
+                (s.action as? ShortcutAction.Shell)
+                    ?.let { BackupCommand(s.name, BackupCommand.Kind.RUN, it.command, it.root) },
+            ).filter { it.command.isNotBlank() }
+        }
+}
+
+data class BackupCommand(val shortcutName: String, val kind: Kind, val command: String, val root: Boolean) {
+    /** [LABEL] and [DISABLED] run on their own (see ShortcutLabels), [RUN] only when the shortcut is run. */
+    enum class Kind { LABEL, DISABLED, RUN }
+}
 
 /** Persists the freeze tabs and settings in SharedPreferences and exposes them as flows. */
 class FreezeStore(context: Context) {
