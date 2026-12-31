@@ -23,15 +23,36 @@ object LauncherShortcuts {
 
     fun isSupported(context: Context): Boolean = manager(context)?.isRequestPinShortcutSupported == true
 
-    /** Asks the launcher to pin a Glacier shortcut. Returns false if the launcher cannot pin. */
-    fun pinShortcut(context: Context, shortcut: GlacierShortcut, icon: Bitmap, label: String): Boolean {
-        if (!isSupported(context)) return false
-        return manager(context).requestPinShortcut(shortcutInfo(context, shortcut, icon, label), null)
+    enum class PinResult { REQUESTED, UNSUPPORTED, FAILED }
+
+    /** Asks the launcher to pin a Glacier shortcut. */
+    fun pinShortcut(context: Context, shortcut: GlacierShortcut, icon: Bitmap, label: String): PinResult {
+        // The system throws when asked to pin a shortcut that exists but is disabled.
+        enableIfDisabled(context, idOf(shortcut.id))
+        return request(context, shortcutInfo(context, shortcut, icon, label))
+    }
+
+    private fun request(context: Context, info: ShortcutInfo): PinResult {
+        if (!isSupported(context)) return PinResult.UNSUPPORTED
+        return runCatching { manager(context).requestPinShortcut(info, null) }.fold(
+            onSuccess = { if (it) PinResult.REQUESTED else PinResult.UNSUPPORTED },
+            onFailure = { PinResult.FAILED },
+        )
+    }
+
+    /**
+     * Makes a pinned copy work again that [remove] disabled: its shortcut was deleted, then came
+     * back from a backup.
+     */
+    private fun enableIfDisabled(context: Context, id: String) {
+        runCatching {
+            val m = manager(context) ?: return
+            if (m.pinnedShortcuts.any { it.id == id && !it.isEnabled }) m.enableShortcuts(listOf(id))
+        }
     }
 
     /** Asks the launcher to pin a shortcut that unfreezes (if needed) and opens [pkg]. */
-    fun pinApp(context: Context, pkg: String, name: String, icon: Bitmap): Boolean {
-        if (!isSupported(context)) return false
+    fun pinApp(context: Context, pkg: String, name: String, icon: Bitmap): PinResult {
         // A new id each time, so one app can be pinned more than once with different names or icons.
         val info = ShortcutInfo.Builder(context, "app_${pkg}_${UUID.randomUUID()}")
             .setShortLabel(name)
@@ -42,13 +63,14 @@ object LauncherShortcuts {
                     .putExtra(EXTRA_PACKAGE, pkg),
             )
             .build()
-        return manager(context).requestPinShortcut(info, null)
+        return request(context, info)
     }
 
     /** Brings an already pinned shortcut up to date (after an edit, or a new name from its command). */
     fun update(context: Context, shortcut: GlacierShortcut, icon: Bitmap, label: String) {
         val m = manager(context) ?: return
         val id = idOf(shortcut.id)
+        enableIfDisabled(context, id)
         runCatching {
             if (m.pinnedShortcuts.any { it.id == id }) {
                 m.updateShortcuts(listOf(shortcutInfo(context, shortcut, icon, label)))

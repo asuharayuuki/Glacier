@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 private const val KEY_DRAFT = "draft"
 private const val KEY_DRAFT_ORIGINAL = "draft_original"
 private const val PIN_UNSUPPORTED = "このランチャーはホーム画面へのショートカット追加に対応していません"
+private const val PIN_FAILED = "ホーム画面に追加できませんでした"
 
 class MainViewModel(
     application: Application,
@@ -357,14 +358,20 @@ class MainViewModel(
     fun pinShortcut(id: String) = viewModelScope.launch {
         val s = store.shortcut(id) ?: return@launch
         val icon = withContext(Dispatchers.IO) { shortcutIcon(s) }
-        if (!LauncherShortcuts.pinShortcut(app, s, icon, app.labels.displayName(s))) _messages.send(PIN_UNSUPPORTED)
+        reportPin(LauncherShortcuts.pinShortcut(app, s, icon, app.labels.displayName(s)))
+    }
+
+    private suspend fun reportPin(result: LauncherShortcuts.PinResult) = when (result) {
+        LauncherShortcuts.PinResult.REQUESTED -> Unit
+        LauncherShortcuts.PinResult.UNSUPPORTED -> _messages.send(PIN_UNSUPPORTED)
+        LauncherShortcuts.PinResult.FAILED -> _messages.send(PIN_FAILED)
     }
 
     /** Pins a shortcut that opens [pkg] (unfreezing it first), with a custom name and icon. */
     fun pinApp(pkg: String, name: String, icon: IconSpec) = viewModelScope.launch {
         val label = name.trim().ifEmpty { _apps.value[pkg]?.label ?: pkg }
         val bmp = withContext(Dispatchers.IO) { ShortcutIcons.load(app, icon, pkg, settings.value.iconPack) }
-        if (!LauncherShortcuts.pinApp(app, pkg, label, bmp)) _messages.send(PIN_UNSUPPORTED)
+        reportPin(LauncherShortcuts.pinApp(app, pkg, label, bmp))
     }
 
     suspend fun activities(pkg: String): List<ActivityItem> =
