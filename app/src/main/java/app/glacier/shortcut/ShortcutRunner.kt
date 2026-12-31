@@ -28,6 +28,10 @@ object ShortcutRunner {
         if (shortcut.unfreeze.isNotEmpty()) {
             val r = app.freezer.unfreeze(shortcut.unfreeze)
             if (r is OpResult.Failure) return r
+            // The action counts on all of them being unfrozen.
+            if (r is OpResult.Success && r.failure != null) {
+                return OpResult.Failure("${r.failure}。実行を中止しました")
+            }
         }
         val result = when (val a = shortcut.action) {
             ShortcutAction.None -> OpResult.Success(shortcut.unfreeze)

@@ -205,7 +205,7 @@ class MainViewModel(
         }
     }
 
-    /** Freezes every listed app, then closes the app (unless root failed, so the error stays visible). */
+    /** Freezes every listed app, then closes the app (unless any of them failed, so the error stays visible). */
     fun freezeAllAndExit() = viewModelScope.launch {
         _busy.value = true
         app.beginWork()
@@ -221,12 +221,17 @@ class MainViewModel(
                 _messages.send(result.message)
                 checkRoot()
             }
-            else -> {
-                val text = if (result is OpResult.Success) "${result.count} 件のアプリを凍結しました" else "凍結するアプリがありません"
-                Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
-                _exit.send(Unit)
+            is OpResult.Success -> {
+                val text = "${result.count} 件のアプリを凍結しました"
+                if (result.failure != null) _messages.send("$text。${result.failure}") else exitWith(text)
             }
+            OpResult.NothingToDo -> exitWith("凍結するアプリがありません")
         }
+    }
+
+    private suspend fun exitWith(text: String) {
+        Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+        _exit.send(Unit)
     }
 
     // ---- shortcuts ----
@@ -444,7 +449,8 @@ class MainViewModel(
                 Toast.makeText(app, result.toast, Toast.LENGTH_LONG).show()
             } else if (showSuccess) {
                 val label = result.packages.singleOrNull()?.let { _apps.value[it]?.label }
-                _messages.send(if (label != null) "$label を${verb}しました" else "${result.count} 件のアプリを${verb}しました")
+                val done = if (label != null) "$label を${verb}しました" else "${result.count} 件のアプリを${verb}しました"
+                _messages.send(listOfNotNull(done, result.failure).joinToString("。"))
             }
             OpResult.NothingToDo -> if (verb.isNotEmpty()) _messages.send("${verb}するアプリがありません")
             is OpResult.Failure -> {

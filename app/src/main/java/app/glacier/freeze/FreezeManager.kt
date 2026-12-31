@@ -15,8 +15,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 
 sealed interface OpResult {
-    /** [toast]: text to show as a toast (e.g. a shell command's output). */
-    data class Success(val packages: List<String>, val toast: String? = null) : OpResult {
+    /**
+     * [toast]: text to show as a toast (e.g. a shell command's output).
+     * [failure]: set when it worked for [packages] but not for every app: says which ones failed.
+     */
+    data class Success(
+        val packages: List<String>,
+        val toast: String? = null,
+        val failure: String? = null,
+    ) : OpResult {
         val count: Int get() = packages.size
     }
     data object NothingToDo : OpResult
@@ -57,7 +64,7 @@ class FreezeManager(
         _changes.tryEmit(targets.toSet())
         FreezeNotifier.update(context)
         when {
-            frozen.isNotEmpty() -> OpResult.Success(frozen)
+            frozen.isNotEmpty() -> OpResult.Success(frozen, failure = partialFailure("凍結", targets - frozen.toSet(), result))
             else -> OpResult.Failure(rootError(result))
         }
     }
@@ -77,9 +84,21 @@ class FreezeManager(
         store.updateFrozenByApp(remove = restored)
         _changes.tryEmit(infos.map { it.packageName }.toSet())
         when {
-            restored.isNotEmpty() -> OpResult.Success(restored)
+            restored.isNotEmpty() -> OpResult.Success(
+                restored,
+                failure = partialFailure("解凍", infos.map { it.packageName } - restored.toSet(), result),
+            )
             else -> OpResult.Failure(rootError(result))
         }
+    }
+
+    /** Says which apps [failed], or null if none did. */
+    private fun partialFailure(verb: String, failed: List<String>, result: RootShell.Result): String? {
+        if (failed.isEmpty()) return null
+        val names = failed.take(MAX_FAILED_NAMES).joinToString("、") { apps.load(it)?.label ?: it }
+        val more = if (failed.size > MAX_FAILED_NAMES) " ほか ${failed.size - MAX_FAILED_NAMES} 件" else ""
+        val timeout = if (result.stderr == "timeout") "。Root コマンドがタイムアウトしました" else ""
+        return "${failed.size} 件は${verb}できませんでした（$names$more）$timeout"
     }
 
     private fun rootError(result: RootShell.Result): String = when {
@@ -121,4 +140,8 @@ class FreezeManager(
 
     private fun isFrozen(info: ApplicationInfo) =
         !info.enabled || (info.flags and ApplicationInfo.FLAG_SUSPENDED) != 0
+
+    private companion object {
+        const val MAX_FAILED_NAMES = 3
+    }
 }

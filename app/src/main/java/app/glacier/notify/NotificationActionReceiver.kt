@@ -39,13 +39,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val text = when (result) {
             is OpResult.Success -> {
                 val label = result.packages.singleOrNull()?.let { app.apps.load(it)?.label }
-                if (label != null) context.getString(R.string.toast_frozen, label)
+                val done = if (label != null) context.getString(R.string.toast_frozen, label)
                 else context.getString(R.string.toast_frozen_count, result.count)
+                listOfNotNull(done, result.failure).joinToString("。")
             }
             OpResult.NothingToDo -> context.getString(R.string.toast_nothing)
             is OpResult.Failure -> context.getString(R.string.toast_root_failed)
         }
-        withContext(Dispatchers.Main) { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+        val partial = result is OpResult.Success && result.failure != null
+        val duration = if (partial) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        withContext(Dispatchers.Main) { Toast.makeText(context, text, duration).show() }
     }
 
     companion object {
